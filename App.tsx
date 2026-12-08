@@ -100,8 +100,8 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
-       <header className="text-center mb-10">
+   <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
+      <header className="text-center mb-10">
         <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-amber-400">
           GitHub README Generator
         </h1>
@@ -112,17 +112,8 @@ const App: React.FC = () => {
       <main className="w-full flex items-center justify-center">
         {renderContent()}
       </main>
-      <footer className="text-center mt-12 space-y-4">
-          <a
-            href="https://buymeacoffee.com/yaniv1"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center px-4 py-2 bg-bmac-yellow text-black font-bold rounded-lg shadow-md hover:bg-bmac-yellow-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-bmac-yellow"
-          >
-            <CoffeeIcon className="h-5 w-5 mr-2" />
-            <span>Support me on Buy Me a Coffee</span>
-          </a>
-          <p className="text-sm text-border-color">Powered by Google Gemini & React</p>
+      <footer className="text-center mt-12">
+        <p className="text-sm text-border-color">Powered by Google Gemini & React</p>
       </footer>
     </div>
   );
