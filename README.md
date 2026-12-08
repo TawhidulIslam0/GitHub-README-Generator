@@ -5,35 +5,32 @@
 ![Build Tool](https://img.shields.io/badge/build%20tool-Vite-yellow?style=flat-square)
 ![AI Model](https://img.shields.io/badge/AI%20Model-Google%20Gemini-blueviolet?style=flat-square)
 
-An AI-powered tool to generate professional GitHub README files for your projects. Simply upload your project files and let Google Gemini craft a high-quality, well-structured README.md for you. This application processes your files locally in the browser, ensuring your code remains private.
+An AI-powered tool to generate professional GitHub README files for your projects. Upload or drag and drop your project folder, let Google Gemini analyze your codebase, and preview or export a structured `README.md` directly from your browser.
 
+## ✨ Features
 
-✨ Features
+- **AI-Powered Generation:** Uses Google Gemini (`@google/genai`) to inspect project structure and code and generate a tailored `README.md`.
+- **Browser-First Processing:** Files are read locally in the browser; only the project structure and relevant file contents needed for generation are sent to the Gemini API.
+- **Folder Upload Support:** Select a folder or drag and drop a project directory (support varies slightly by browser).
+- **Live README Preview:** Inspect the rendered Markdown output before exporting.
+- **Copy & Download:** Copy raw Markdown to the clipboard or download `README.md` in one click.
+- **Clear UI States:** Feedback for file loading, generation in progress, success, and errors.
 
-*   📝 **AI-Powered Generation:** Uses Google Gemini to analyze your project code and create a comprehensive README.md.
-*   📤 **Local File Processing:** Files are read and processed directly in your browser; nothing is uploaded to a server (except to the Gemini API, which receives project structure and selected file contents).
-*   📁 **Folder Upload Support:** Easily upload your entire project folder (browser support may vary).
-*   👀 **README Preview:** See a rendered preview of the generated README.
-*   📋 **Copy & Download:** Quickly copy the generated Markdown or download it as a `.md` file.
-*   🔄 **State Management:** Clear UI states for file loading, generation, success, and error.
+## 📚 Tech Stack
 
-📚 Tech Stack
+- **Frontend:** React
+- **Language:** TypeScript
+- **Build Tool:** Vite
+- **Styling:** Tailwind CSS (via CDN)
+- **AI Integration:** Google Gemini API (`@google/genai`)
 
-*   **Frontend:** React
-*   **Language:** TypeScript
-*   **Build Tool:** Vite
-*   **Styling:** Tailwind CSS (via CDN)
-*   **AI Integration:** Google Gemini API (`@google/genai`)
+## 🚀 Installation
 
-🚀 Installation
+1. **Clone the repository:**
 
-To run this project locally, follow these steps:
-
-1.  **Clone the repository:**
-
-    ```bash
-    git clone https://github.com/TawhidulIslam0/GitHub-README-Generator.git
-    cd GitHub-README-Generator
+   ```bash
+   git clone [https://github.com/TawhidulIslam0/GitHub-README-Generator.git](https://github.com/TawhidulIslam0/GitHub-README-Generator.git)
+   cd GitHub-README-Generator
     ```
 
 2.  **Install dependencies:**
