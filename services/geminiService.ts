@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { ProjectFile, ReadmeMode } from "../types";
+import { ProjectFile, ReadmeMode, ReadmeTone } from "../types";
 
 const apiKey = process.env.API_KEY;
 if (!apiKey) {
@@ -8,10 +8,10 @@ if (!apiKey) {
 
 const ai = new GoogleGenAI({ apiKey });
 
-const MAX_CONTENT_LENGTH = 50000; // Keeps Free Tier input tokens manageable
-const MAX_SINGLE_FILE_CHARS = 8000; // Stops one huge file from eating the whole budget
-const MAX_TREE_LINES = 200; // Caps huge directory trees
-const REQUEST_TIMEOUT_MS = 45000;
+const MAX_CONTENT_LENGTH = 50000;
+const MAX_SINGLE_FILE_CHARS = 8000;
+const MAX_TREE_LINES = 200;
+const REQUEST_TIMEOUT_MS = 90000;
 
 const PRIORITY_FILENAMES = new Set([
   "package.json",
@@ -102,16 +102,29 @@ function formatProjectFiles(
   };
 }
 
+function getToneInstruction(tone: ReadmeTone): string {
+  switch (tone) {
+    case "concise":
+      return "Keep the README crisp, punchy, and concise with short bullet points and minimal prose.";
+    case "quickstart":
+      return "Prioritize fast setup: make Installation, environment setup, and Usage/run commands front and center, keeping background sections brief.";
+    case "detailed":
+    default:
+      return "Provide thorough, clear, portfolio-ready documentation covering architecture, features, tech stack, setup, usage, and project structure.";
+  }
+}
+
 const generateReadmePrompt = (
   filesSummary: string,
   mode: ReadmeMode,
+  tone: ReadmeTone,
   existingReadme: string | null
 ): string => {
   const modeSection =
     mode === "merge" && existingReadme
       ? `
     **Existing README Mode (Update & Merge):**
-    An existing README.md was found. Keep accurate existing details such as author/contributor names, live demo/repo URLs, and custom notes, while updating technical details, features, installation/usage steps, and structure to match the current project files.
+    An existing README.md was found. Keep accurate existing details such as author/contributor names, live demo/repo URLs, and custom project notes, while updating technical details, features, installation/usage steps, and directory structure to match the current project files. Keep sections such as Project Structure (updated to reflect actual paths like frontend/client) when relevant.
     Existing README.md:
     \`\`\`markdown
     ${existingReadme}
@@ -119,27 +132,31 @@ const generateReadmePrompt = (
     `
       : `
     **Fresh README Mode:**
-    Generate a clean, well-structured README.md from scratch based on the project files.
+    Generate a clean, well-structured README.md from scratch based on the project files, including a concise Project Structure tree when helpful.
     `;
 
   return `
     You are an expert software engineer specializing in creating clear, accurate GitHub README.md files.
     Your task is to analyze the following project files and generate a README.md file in Markdown format.
 
+    **Tone & Style:**
+    ${getToneInstruction(tone)}
+
     **Instructions:**
-    1. **Analyze the Code:** Infer the project's purpose, main language, framework, and key dependencies strictly from the file structure and content.
-    2. **Avoid Invented Facts:** Do NOT assume a specific license (such as MIT) unless a LICENSE file, manifest, or existing README explicitly states one; if none is found, state that no license file was detected. Do NOT guess live/deployed URLs unless present in the project files or existing README.
-    3. **Use Markdown:** Output ONLY valid Markdown. Do not wrap the entire output in \`\`\`markdown fences or JSON.
-    4. **Include Relevant Badges:** Add shields.io badges only for technologies or facts clearly supported by the project files.
-    5. **Structure and Embellish:** Include relevant sections with clear headings and helpful emojis, and omit sections that do not apply:
-       - Project Title (H1)
-       - Description
-       - ✨ Features
-       - 📚 Tech Stack
-       - 🚀 Installation
-       - ▶️ Usage
-       - 🤝 Contributing
-       - 📝 License
+1. **Analyze the Code:** Infer the project's purpose, main language, framework, and key dependencies strictly from the file structure and content.
+2. **Avoid Invented Facts:** Do NOT assume a specific license (such as MIT) unless a LICENSE file, manifest, or existing README explicitly states one; if none is found, state that no license file was detected. Do NOT guess live/deployed URLs unless present in the project files or existing README.
+3. **Use Markdown:** Output ONLY valid Markdown. Do not wrap the entire output in \`\`\`markdown fences or JSON. Avoid excessive blank lines.
+4. **Include Relevant Badges:** Add shields.io badges only for technologies or facts clearly supported by the project files.
+5. **Structure and Embellish:** Include relevant sections with clear headings and helpful emojis, and omit sections that do not apply:
+  - Project Title (H1)
+  - Description
+  - ✨ Features
+  - 📚 Tech Stack
+  - 📁 Project Structure
+  - 🚀 Installation
+  - ▶️ Usage
+  - 🤝 Contributing
+  - 📝 License
 
     ${modeSection}
 
@@ -151,13 +168,15 @@ const generateReadmePrompt = (
 };
 
 function cleanMarkdownOutput(rawText: string): string {
-  const trimmed = rawText.trim();
+  let cleaned = rawText.trim();
   const fenceRegex = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n\s*```$/i;
-  const match = trimmed.match(fenceRegex);
+  const match = cleaned.match(fenceRegex);
   if (match && match[1]) {
-    return match[1].trim();
+    cleaned = match[1].trim();
   }
-  return trimmed;
+  // Collapse 3+ consecutive newlines into a clean single blank line
+  cleaned = cleaned.replace(/\n{3,}/g, "\n\n");
+  return cleaned;
 }
 
 function formatFriendlyError(error: unknown): Error {
@@ -223,14 +242,15 @@ async function callGeminiWithTimeout(prompt: string): Promise<string> {
 
 export const generateReadme = async (
   files: ProjectFile[],
-  mode: ReadmeMode = "fresh"
+  mode: ReadmeMode = "fresh",
+  tone: ReadmeTone = "detailed"
 ): Promise<string> => {
   if (!files || files.length === 0) {
     throw new Error("No files provided.");
   }
 
   const { summary, existingReadme } = formatProjectFiles(files, mode);
-  const prompt = generateReadmePrompt(summary, mode, existingReadme);
+  const prompt = generateReadmePrompt(summary, mode, tone, existingReadme);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   for (let attempt = 0; attempt < 2; attempt++) {
