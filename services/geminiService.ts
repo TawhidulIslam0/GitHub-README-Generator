@@ -1,112 +1,252 @@
 import { GoogleGenAI } from "@google/genai";
-import { ProjectFile } from '../types';
+import { ProjectFile, ReadmeMode } from "../types";
 
-if (!process.env.API_KEY) {
+const apiKey = process.env.API_KEY;
+if (!apiKey) {
   throw new Error("API_KEY environment variable not set. Please set it in your .env file.");
 }
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const ai = new GoogleGenAI({ apiKey });
 
-const MAX_CONTENT_LENGTH = 200000; // Character limit for file contents
+const MAX_CONTENT_LENGTH = 50000; // Keeps Free Tier input tokens manageable
+const MAX_SINGLE_FILE_CHARS = 8000; // Stops one huge file from eating the whole budget
+const MAX_TREE_LINES = 200; // Caps huge directory trees
+const REQUEST_TIMEOUT_MS = 45000;
 
-function formatProjectFiles(files: ProjectFile[]): string {
-  let combinedContent = "Project file structure:\n";
-  const contentMap: { [key: string]: string } = {};
+const PRIORITY_FILENAMES = new Set([
+  "package.json",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "requirements.txt",
+  "pyproject.toml",
+  "setup.py",
+  "Gemfile",
+  "composer.json",
+  "go.mod",
+  "Cargo.toml",
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "Dockerfile",
+  "README.md",
+  "readme.md",
+]);
 
-  // Create a directory structure string
-  const fileTree = files.map(file => `- ${file.path}`).join('\n');
-  combinedContent += fileTree + "\n\n";
-  combinedContent += "Key file contents:\n\n";
+const ENTRYPOINT_BASENAMES = new Set([
+  "index",
+  "app",
+  "main",
+  "server",
+  "mod",
+  "lib",
+]);
 
-  // Prioritize common config/manifest files
-  const priorityFiles = [
-    'package.json', 'pom.xml', 'build.gradle', 'requirements.txt', 'pyproject.toml',
-    'Gemfile', 'composer.json', 'go.mod', 'Cargo.toml', 'docker-compose.yml', 'Dockerfile'
-  ];
-
-  // Sort files to process priority ones first
-  const sortedFiles = [...files].sort((a, b) => {
-    const aIsPriority = priorityFiles.includes(a.name);
-    const bIsPriority = priorityFiles.includes(b.name);
-    if (aIsPriority && !bIsPriority) return -1;
-    if (!aIsPriority && bIsPriority) return 1;
-    return 0;
-  });
-
-  for (const file of sortedFiles) {
-    // Prevent exceeding the character limit
-    if (combinedContent.length + file.content.length > MAX_CONTENT_LENGTH) {
-      console.warn(`Skipping content of ${file.name} to stay within content limits.`);
-      continue;
-    }
-    contentMap[file.path] = file.content;
-  }
-
-  for (const path in contentMap) {
-    combinedContent += `--- FILE: ${path} ---\n${contentMap[path]}\n\n`;
-  }
-
-  return combinedContent;
+function getPriorityScore(file: ProjectFile): number {
+  if (PRIORITY_FILENAMES.has(file.name)) return 0;
+  const dotIdx = file.name.lastIndexOf(".");
+  const base = (dotIdx >= 0 ? file.name.slice(0, dotIdx) : file.name).toLowerCase();
+  if (ENTRYPOINT_BASENAMES.has(base)) return 1;
+  const depth = file.path.split("/").length;
+  return depth <= 2 ? 2 : 3;
 }
 
-const generateReadmePrompt = (filesSummary: string): string => {
+function formatProjectFiles(
+  files: ProjectFile[],
+  mode: ReadmeMode
+): {
+  summary: string;
+  existingReadme: string | null;
+} {
+  const existingReadmeFile =
+    files.find((f) => f.name.toLowerCase() === "readme.md") || null;
+
+  const filesForContext =
+    mode === "merge" && existingReadmeFile
+      ? files.filter((f) => f !== existingReadmeFile)
+      : files;
+
+  const sortedFiles = [...filesForContext].sort(
+    (a, b) => getPriorityScore(a) - getPriorityScore(b)
+  );
+
+  const treeLines = filesForContext.slice(0, MAX_TREE_LINES).map((f) => `- ${f.path}`);
+  if (filesForContext.length > MAX_TREE_LINES) {
+    treeLines.push(`- ... (${filesForContext.length - MAX_TREE_LINES} more files)`);
+  }
+
+  let combinedContent = `Project file structure (${filesForContext.length} files):\n${treeLines.join("\n")}\n\nKey file contents:\n\n`;
+
+  for (const file of sortedFiles) {
+    const remainingBudget = MAX_CONTENT_LENGTH - combinedContent.length;
+    if (remainingBudget <= 250) {
+      console.warn(`Skipping content of ${file.name} and remaining files to stay within token limits.`);
+      break;
+    }
+
+    const allowedChars = Math.min(MAX_SINGLE_FILE_CHARS, remainingBudget - 120);
+    const trimmedContent =
+      file.content.length > allowedChars
+        ? `${file.content.slice(0, allowedChars)}\n... [truncated]`
+        : file.content;
+
+    combinedContent += `--- FILE: ${file.path} ---\n${trimmedContent}\n\n`;
+  }
+
+  const trimmedExistingReadme = existingReadmeFile
+    ? existingReadmeFile.content.slice(0, 6000)
+    : null;
+
+  return {
+    summary: combinedContent,
+    existingReadme: trimmedExistingReadme,
+  };
+}
+
+const generateReadmePrompt = (
+  filesSummary: string,
+  mode: ReadmeMode,
+  existingReadme: string | null
+): string => {
+  const modeSection =
+    mode === "merge" && existingReadme
+      ? `
+    **Existing README Mode (Update & Merge):**
+    An existing README.md was found. Keep accurate existing details such as author/contributor names, live demo/repo URLs, and custom notes, while updating technical details, features, installation/usage steps, and structure to match the current project files.
+    Existing README.md:
+    \`\`\`markdown
+    ${existingReadme}
+    \`\`\`
+    `
+      : `
+    **Fresh README Mode:**
+    Generate a clean, well-structured README.md from scratch based on the project files.
+    `;
+
   return `
-    You are an expert software engineer specializing in creating professional and engaging GitHub README.md files.
-    Your task is to analyze the following project files and generate a comprehensive README.md file in Markdown format.
+    You are an expert software engineer specializing in creating clear, accurate GitHub README.md files.
+    Your task is to analyze the following project files and generate a README.md file in Markdown format.
 
     **Instructions:**
-1.  **Analyze the Code:** Infer the project's purpose, main language, framework, and key dependencies from the file structure and content.
-2.  **Generate a Professional README:** The README should be well-structured, clear, and visually appealing.
-3.  **Use Markdown:** The entire output must be a single block of valid Markdown. Do not wrap it in JSON or any other format.
-4.  **Include Relevant Badges:** Start with a project title and add relevant badges from shields.io. For example, for a JavaScript project with an MIT license, you could include:
-        \`![Language](https://img.shields.io/badge/language-JavaScript-yellow.svg)\`
-        \`![License](https://img.shields.io/badge/license-MIT-green.svg)\`
-5.  **Structure and Embellish:** Structure the README with the following sections. Use relevant emojis for titles to make it more engaging. Omit any sections that are not relevant.
--   **Project Title:** An H1 header for the project name.
-  -   **Description:** A short, compelling paragraph describing the project.
-  -   ✨ **Features:** A bulleted list of key features.
-  -   📚 **Tech Stack:** A list of the main technologies, frameworks, and libraries used.
-  -   🚀 **Installation:** A step-by-step guide on how to get the development environment running. Include code blocks for commands.
-  -   ▶️ **Usage:** How to use the application. Provide code examples.
-  -   🤝 **Contributing:** A brief statement on how to contribute (e.g., "Pull requests are welcome...").
-  -   📝 **License:** State the project's license (e.g., "Distributed under the MIT License."). Try to infer this from files like 'LICENSE' or 'package.json'. If not found, you can suggest adding one.
+    1. **Analyze the Code:** Infer the project's purpose, main language, framework, and key dependencies strictly from the file structure and content.
+    2. **Avoid Invented Facts:** Do NOT assume a specific license (such as MIT) unless a LICENSE file, manifest, or existing README explicitly states one; if none is found, state that no license file was detected. Do NOT guess live/deployed URLs unless present in the project files or existing README.
+    3. **Use Markdown:** Output ONLY valid Markdown. Do not wrap the entire output in \`\`\`markdown fences or JSON.
+    4. **Include Relevant Badges:** Add shields.io badges only for technologies or facts clearly supported by the project files.
+    5. **Structure and Embellish:** Include relevant sections with clear headings and helpful emojis, and omit sections that do not apply:
+       - Project Title (H1)
+       - Description
+       - ✨ Features
+       - 📚 Tech Stack
+       - 🚀 Installation
+       - ▶️ Usage
+       - 🤝 Contributing
+       - 📝 License
+
+    ${modeSection}
 
     **Project Files Data:**
     ${filesSummary}
 
     Now, generate the complete README.md file.
-    `;
+  `;
 };
 
-export const generateReadme = async (files: ProjectFile[]): Promise<string> => {
-  if (files.length === 0) {
-    return Promise.reject("No files provided.");
+function cleanMarkdownOutput(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenceRegex = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n\s*```$/i;
+  const match = trimmed.match(fenceRegex);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+  return trimmed;
+}
+
+function formatFriendlyError(error: unknown): Error {
+  const errObj = error as { status?: number; message?: string };
+  const status = errObj?.status;
+  const rawMessage = errObj?.message || String(error || "");
+
+  if (status === 429 || rawMessage.includes("429") || rawMessage.includes("RESOURCE_EXHAUSTED")) {
+    const retryMatch =
+      rawMessage.match(/retry in\s+([\d.]+)s/i) ||
+      rawMessage.match(/"retryDelay":"(\d+)s"/i);
+    const waitText = retryMatch
+      ? ` Please wait ~${Math.ceil(Number(retryMatch[1]))} seconds and try again.`
+      : " Please wait a moment and try again.";
+    return new Error(`Gemini rate or input-token limit exceeded (429).${waitText}`);
   }
 
-  const filesSummary = formatProjectFiles(files);
-  const prompt = generateReadmePrompt(filesSummary);
+  if (status === 401 || status === 403 || rawMessage.toLowerCase().includes("api key")) {
+    return new Error("Invalid or missing Gemini API key. Check your .env configuration and try again.");
+  }
+
+  if (rawMessage.toLowerCase().includes("timed out")) {
+    return new Error("Request timed out while generating the README. Try a smaller folder or retry.");
+  }
+
+  if (rawMessage.toLowerCase().includes("empty response")) {
+    return new Error("Gemini returned an empty response. Please try generating again.");
+  }
+
+  return new Error(`Failed to generate README: ${rawMessage}`);
+}
+
+async function callGeminiWithTimeout(prompt: string): Promise<string> {
+  let timeoutId: number | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => {
+      reject(new Error("Request timed out while waiting for Gemini."));
+    }, REQUEST_TIMEOUT_MS);
+  });
 
   try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: prompt,
-    });
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: "gemini-3.5-flash-lite",
+        contents: prompt,
+      }),
+      timeoutPromise,
+    ]);
 
-    const text = response.text;
-    if (!text) {
+    const text = response?.text;
+    if (!text || !text.trim()) {
       throw new Error("Gemini returned an empty response.");
     }
 
-    // Clean up potential markdown code fences around the entire response
-    const fenceRegex = /^```(\w*)?\s*\n?(.*?)\n?\s*```$/s;
-    const match = text.match(fenceRegex);
-    if (match && match[2]) {
-      return match[2].trim();
+    return cleanMarkdownOutput(text);
+  } finally {
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
     }
-
-    return text;
-  } catch (error) {
-    console.error("Error generating README from Gemini:", error);
-    throw new Error("Failed to generate README. Please check your API key and try again.");
   }
+}
+
+export const generateReadme = async (
+  files: ProjectFile[],
+  mode: ReadmeMode = "fresh"
+): Promise<string> => {
+  if (!files || files.length === 0) {
+    throw new Error("No files provided.");
+  }
+
+  const { summary, existingReadme } = formatProjectFiles(files, mode);
+  const prompt = generateReadmePrompt(summary, mode, existingReadme);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await callGeminiWithTimeout(prompt);
+    } catch (error) {
+      const friendlyError = formatFriendlyError(error);
+      const is429 = friendlyError.message.includes("(429)");
+      if (is429 && attempt === 0) {
+        await sleep(9000);
+        continue;
+      }
+      console.error("Error generating README from Gemini:", error);
+      throw friendlyError;
+    }
+  }
+
+  throw new Error("Failed to generate README after retrying due to rate limits.");
 };
