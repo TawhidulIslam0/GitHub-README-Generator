@@ -3,6 +3,7 @@ import { CopyIcon, DownloadIcon, CheckIcon } from './icons';
 
 interface ReadmeDisplayProps {
   content: string;
+  onChange?: (updatedContent: string) => void;
   onReset: () => void;
   onRegenerate?: () => void;
   isRegenerating?: boolean;
@@ -16,16 +17,17 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-// Basic Markdown to HTML preview converter
 const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
   const renderMarkdown = (text: string) => {
+    const normalized = text.replace(/\n{3,}/g, '\n\n');
     const codeBlocks: string[] = [];
-    const withPlaceholders = text.replace(
+
+    const withPlaceholders = normalized.replace(
       /```(\w+)?\n([\s\S]*?)\n```/g,
       (_match, _lang, code) => {
         const index = codeBlocks.length;
         codeBlocks.push(
-          `<pre class="bg-zinc-900 p-4 rounded-lg my-4 overflow-x-auto"><code class="text-sm font-mono">${escapeHtml(
+          `<pre class="bg-zinc-900 p-4 rounded-lg my-3 overflow-x-auto"><code class="text-sm font-mono">${escapeHtml(
             code
           )}</code></pre>`
         );
@@ -34,39 +36,36 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
     );
 
     let html = escapeHtml(withPlaceholders)
-      // Headers
       .replace(/^### (.*$)/gim, '<h3 class="text-xl font-bold mt-4 mb-2">$1</h3>')
-      .replace(/^## (.*$)/gim, '<h2 class="text-2xl font-bold mt-5 mb-3">$1</h2>')
-      .replace(/^# (.*$)/gim, '<h1 class="text-3xl font-bold mt-6 mb-4">$1</h1>')
-      // Bold and Italic
+      .replace(/^## (.*$)/gim, '<h2 class="text-2xl font-bold mt-5 mb-2.5">$1</h2>')
+      .replace(/^# (.*$)/gim, '<h1 class="text-3xl font-bold mt-5 mb-3">$1</h1>')
+      .replace(/^---$/gim, '<hr class="my-4 border-border-color" />')
       .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.*?)\*/g, '<em>$1</em>')
-      // Images and Links
       .replace(
         /!\[(.*?)\]\((.*?)\)/g,
-        '<img alt="$1" src="$2" class="my-3 rounded-lg max-w-full h-auto inline-block">'
+        '<img alt="$1" src="$2" class="my-2 rounded-lg max-w-full h-auto inline-block">'
       )
       .replace(
         /\[(.*?)\]\((.*?)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline">$1</a>'
       )
-      // Lists
       .replace(/^\* (.*$)/gim, '<li class="ml-6 list-disc">$1</li>')
+      .replace(/^- (.*$)/gim, '<li class="ml-6 list-disc">$1</li>')
       .replace(/^\s*\d+\.\s(.*$)/gim, '<li class="ml-6 list-decimal">$1</li>')
-      // Inline code
       .replace(
         /`(.*?)`/g,
         '<code class="bg-zinc-700 text-orange-300 px-1.5 py-0.5 rounded-md text-sm">$1</code>'
       )
-      // Paragraphs & line breaks
-      .replace(/\n\n/g, '<br/><br/>')
+      .replace(/\n\n/g, '</p><p class="my-2.5">')
       .replace(/\n/g, '<br/>');
 
-    html = html.replace(/(<li class="ml-6 list-disc">[\s\S]*?<\/li>)/g, '<ul>$1</ul>');
-    html = html.replace(/(<li class="ml-6 list-decimal">[\s\S]*?<\/li>)/g, '<ol>$1</ol>');
-    html = html.replace(/<\/ul>\s*<ul>/g, '');
-    html = html.replace(/<\/ol>\s*<ol>/g, '');
-
+    html = `<p class="my-2.5">${html}</p>`;
+    html = html.replace(/<p class="my-2\.5"><\/p>/g, '');
+    html = html.replace(/(<li class="ml-6 list-disc">[\s\S]*?<\/li>)/g, '<ul class="my-2">$1</ul>');
+    html = html.replace(/(<li class="ml-6 list-decimal">[\s\S]*?<\/li>)/g, '<ol class="my-2">$1</ol>');
+    html = html.replace(/<\/ul>\s*<ul class="my-2">/g, '');
+    html = html.replace(/<\/ol>\s*<ol class="my-2">/g, '');
     html = html.replace(/@@CODEBLOCK_(\d+)@@/g, (_match, idx) => codeBlocks[Number(idx)] || '');
 
     return { __html: html };
@@ -74,21 +73,55 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
 
   return (
     <div
-      className="prose prose-invert max-w-none"
+      className="prose prose-invert max-w-none leading-relaxed"
       dangerouslySetInnerHTML={renderMarkdown(markdown)}
     />
   );
 };
 
+const LineNumberedView: React.FC<{
+  content: string;
+  editable?: boolean;
+  onChange?: (val: string) => void;
+}> = ({ content, editable = false, onChange }) => {
+  const lines = content.split('\n');
+
+  return (
+    <div className="flex font-mono text-sm min-h-full">
+      <div
+        aria-hidden="true"
+        className="select-none pr-4 mr-4 border-r border-border-color/70 text-right text-text-secondary/60 leading-6 shrink-0"
+      >
+        {lines.map((_, idx) => (
+          <div key={idx}>{idx + 1}</div>
+        ))}
+      </div>
+      {editable ? (
+        <textarea
+          value={content}
+          onChange={(e) => onChange?.(e.target.value)}
+          spellCheck={false}
+          className="w-full min-h-[52vh] bg-transparent text-text-primary leading-6 resize-y focus:outline-none whitespace-pre-wrap break-words"
+        />
+      ) : (
+        <pre className="w-full text-text-primary leading-6 whitespace-pre-wrap break-words m-0">
+          {content}
+        </pre>
+      )}
+    </div>
+  );
+};
+
 const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
   content,
+  onChange,
   onReset,
   onRegenerate,
   isRegenerating = false,
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
-  const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
+  const [viewMode, setViewMode] = useState<'preview' | 'raw' | 'edit'>('preview');
 
   const handleCopy = async () => {
     try {
@@ -129,12 +162,17 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
     return () => clearTimeout(timer);
   }, [downloaded]);
 
+  const lineCount = content ? content.split('\n').length : 0;
+
   return (
     <div className="w-full max-w-4xl mx-auto flex flex-col">
       <div className="bg-surface rounded-t-xl border border-b-0 border-border-color p-3 flex flex-wrap justify-between items-center gap-2">
-        <div className="flex items-center space-x-2">
-          <span className="text-sm font-medium text-text-primary border-b-2 border-primary px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-text-primary border-b-2 border-primary px-3 py-1.5">
             README.md
+          </span>
+          <span className="text-xs text-text-secondary/80 px-2">
+            {lineCount} {lineCount === 1 ? 'line' : 'lines'}
           </span>
           <div className="inline-flex rounded-lg bg-background/70 p-0.5 border border-border-color text-xs">
             <button
@@ -158,6 +196,17 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
               }`}
             >
               Raw
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('edit')}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                viewMode === 'edit'
+                  ? 'bg-primary text-white font-medium'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Edit
             </button>
           </div>
         </div>
@@ -196,12 +245,14 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
       </div>
 
       <div className="bg-background/80 p-6 rounded-b-xl border border-border-color h-[60vh] overflow-y-auto">
-        {viewMode === 'preview' ? (
-          <MarkdownPreview markdown={content} />
-        ) : (
-          <pre className="text-sm font-mono text-text-primary whitespace-pre-wrap break-words">
-            {content}
-          </pre>
+        {viewMode === 'preview' && <MarkdownPreview markdown={content} />}
+        {viewMode === 'raw' && <LineNumberedView content={content} />}
+        {viewMode === 'edit' && (
+          <LineNumberedView
+            content={content}
+            editable
+            onChange={(val) => onChange?.(val)}
+          />
         )}
       </div>
 
