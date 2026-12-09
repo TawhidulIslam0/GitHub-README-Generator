@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { ProjectFile, AppState } from './types';
+import { ProjectFile, AppState, UploadStats, ReadmeMode } from './types';
 import FileUploader from './components/FileUploader';
 import ReadmeDisplay from './components/ReadmeDisplay';
 import Loader from './components/Loader';
@@ -9,70 +9,180 @@ import { BotIcon, FileIcon } from './components/icons';
 const App: React.FC = () => {
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
   const [files, setFiles] = useState<ProjectFile[]>([]);
+  const [uploadStats, setUploadStats] = useState<UploadStats | null>(null);
+  const [readmeMode, setReadmeMode] = useState<ReadmeMode>('fresh');
+  const [showSkippedDetails, setShowSkippedDetails] = useState<boolean>(false);
   const [readmeContent, setReadmeContent] = useState<string>('');
+  const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleFilesLoaded = (loadedFiles: ProjectFile[]) => {
+  const handleFilesLoaded = (loadedFiles: ProjectFile[], stats: UploadStats) => {
     setFiles(loadedFiles);
+    setUploadStats(stats);
+    setReadmeMode(stats.hasExistingReadme ? 'merge' : 'fresh');
+    setShowSkippedDetails(false);
+    setError(null);
     setAppState(AppState.FILES_LOADED);
   };
 
   const handleGenerate = useCallback(async () => {
     if (files.length === 0) {
-      setError("Please select files before generating a README.");
+      setError('Please select files before generating a README.');
       setAppState(AppState.ERROR);
       return;
     }
     setAppState(AppState.GENERATING);
     setError(null);
     try {
-      const content = await generateReadme(files);
+      const content = await generateReadme(files, readmeMode);
       setReadmeContent(content);
       setAppState(AppState.SUCCESS);
     } catch (err: any) {
-      setError(err.message || 'An unknown error occurred.');
+      setError(err?.message || 'An unknown error occurred.');
       setAppState(AppState.ERROR);
     }
-  }, [files]);
+  }, [files, readmeMode]);
+
+  const handleRegenerate = useCallback(async () => {
+    if (files.length === 0 || isRegenerating) return;
+    setIsRegenerating(true);
+    setError(null);
+    try {
+      const content = await generateReadme(files, readmeMode);
+      setReadmeContent(content);
+    } catch (err: any) {
+      setError(err?.message || 'An unknown error occurred.');
+      setAppState(AppState.ERROR);
+    } finally {
+      setIsRegenerating(false);
+    }
+  }, [files, readmeMode, isRegenerating]);
 
   const handleReset = () => {
     setFiles([]);
+    setUploadStats(null);
+    setReadmeMode('fresh');
+    setShowSkippedDetails(false);
     setReadmeContent('');
+    setIsRegenerating(false);
     setError(null);
     setAppState(AppState.IDLE);
   };
 
   const renderFileList = () => (
     <div className="w-full max-w-2xl bg-surface p-6 rounded-2xl border border-border-color">
-        <h3 className="text-xl font-bold text-text-primary mb-4">Project Files Loaded</h3>
-        <div className="max-h-60 overflow-y-auto pr-2 space-y-2">
-            {files.map((file, index) => (
-                <div key={index} className="flex items-center bg-background/50 p-2 rounded-md">
-                    <FileIcon className="h-5 w-5 text-text-secondary mr-3 flex-shrink-0" />
-                    <span className="text-sm text-text-secondary truncate">{file.path}</span>
-                </div>
-            ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 className="text-xl font-bold text-text-primary">Project Files Loaded</h3>
+        {uploadStats && (
+          <span className="text-xs font-medium px-3 py-1 rounded-full bg-background/70 text-text-secondary border border-border-color">
+            {uploadStats.loadedCount} loaded
+            {uploadStats.skippedCount > 0 ? ` • ${uploadStats.skippedCount} skipped` : ''}
+          </span>
+        )}
+      </div>
+
+      {uploadStats && uploadStats.skippedCount > 0 && (
+        <div className="mb-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+          <div className="flex items-center justify-between gap-2">
+            <span>
+              Skipped {uploadStats.skippedCount} ignored, binary, lock, or oversized file(s) to keep uploads fast and stay within token limits.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSkippedDetails((prev) => !prev)}
+              className="underline font-medium shrink-0 hover:text-white"
+            >
+              {showSkippedDetails ? 'Hide' : 'Details'}
+            </button>
+          </div>
+          {showSkippedDetails && (
+            <ul className="mt-2 max-h-28 overflow-y-auto space-y-1 text-[11px] text-amber-100/80 list-disc list-inside">
+              {uploadStats.skippedReasons.slice(0, 100).map((reason, idx) => (
+                <li key={idx} className="truncate">
+                  {reason}
+                </li>
+              ))}
+              {uploadStats.skippedReasons.length > 100 && (
+                <li>...and {uploadStats.skippedReasons.length - 100} more</li>
+              )}
+            </ul>
+          )}
         </div>
-         <button
-          onClick={handleGenerate}
-          className="w-full mt-6 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary flex items-center justify-center"
-        >
-          <BotIcon className="h-5 w-5 mr-2" />
-          Generate README
-        </button>
-         <button
-          onClick={handleReset}
-          className="w-full mt-3 px-6 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-zinc-600 transition-colors"
-        >
-          Back
-        </button>
+      )}
+
+      {uploadStats?.hasExistingReadme && (
+        <div className="mb-4 p-3.5 rounded-xl bg-background/60 border border-border-color">
+          <p className="text-sm font-medium text-text-primary mb-2">
+            Existing <code className="text-orange-400">README.md</code> detected
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setReadmeMode('merge')}
+              className={`p-2.5 rounded-lg border text-left transition-colors ${
+                readmeMode === 'merge'
+                  ? 'border-primary bg-primary/15 text-text-primary'
+                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <div className="text-sm font-semibold">Update &amp; Merge</div>
+              <div className="text-xs opacity-80">Keep existing notes/links &amp; refresh details</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReadmeMode('fresh')}
+              className={`p-2.5 rounded-lg border text-left transition-colors ${
+                readmeMode === 'fresh'
+                  ? 'border-primary bg-primary/15 text-text-primary'
+                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <div className="text-sm font-semibold">Generate Fresh</div>
+              <div className="text-xs opacity-80">Build a clean README from scratch</div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="max-h-60 overflow-y-auto pr-2 space-y-2">
+        {files.map((file, index) => (
+          <div key={index} className="flex items-center bg-background/50 p-2 rounded-md">
+            <FileIcon className="h-5 w-5 text-text-secondary mr-3 flex-shrink-0" />
+            <span className="text-sm text-text-secondary truncate">{file.path}</span>
+          </div>
+        ))}
+      </div>
+
+      <button
+        onClick={handleGenerate}
+        className="w-full mt-6 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary flex items-center justify-center"
+      >
+        <BotIcon className="h-5 w-5 mr-2" />
+        {uploadStats?.hasExistingReadme && readmeMode === 'merge'
+          ? 'Merge & Generate README'
+          : 'Generate README'}
+      </button>
+
+      <button
+        onClick={handleReset}
+        className="w-full mt-3 px-6 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-zinc-600 transition-colors"
+      >
+        Back
+      </button>
     </div>
   );
 
   const renderContent = () => {
     switch (appState) {
       case AppState.IDLE:
-        return <FileUploader onFilesLoaded={handleFilesLoaded} setLoading={(loading) => setAppState(loading ? AppState.LOADING_FILES : AppState.IDLE)} />;
+        return (
+          <FileUploader
+            onFilesLoaded={handleFilesLoaded}
+            setLoading={(loading) =>
+              setAppState(loading ? AppState.LOADING_FILES : AppState.IDLE)
+            }
+          />
+        );
       case AppState.LOADING_FILES:
         return <Loader text="Reading files..." />;
       case AppState.FILES_LOADED:
@@ -80,18 +190,35 @@ const App: React.FC = () => {
       case AppState.GENERATING:
         return <Loader text="AI is crafting your README..." />;
       case AppState.SUCCESS:
-        return <ReadmeDisplay content={readmeContent} onReset={handleReset} />;
+        return (
+          <ReadmeDisplay
+            content={readmeContent}
+            onReset={handleReset}
+            onRegenerate={handleRegenerate}
+            isRegenerating={isRegenerating}
+          />
+        );
       case AppState.ERROR:
         return (
-          <div className="text-center p-8 bg-surface rounded-2xl border border-red-500/50">
+          <div className="w-full max-w-lg text-center p-8 bg-surface rounded-2xl border border-red-500/50">
             <h2 className="text-2xl font-bold text-red-400">Generation Failed</h2>
-            <p className="text-text-secondary mt-2 mb-4">{error}</p>
-            <button
-              onClick={handleReset}
-              className="px-6 py-2 bg-primary text-white font-semibold rounded-lg hover:bg-primary-hover transition-colors"
-            >
-              Try Again
-            </button>
+            <p className="text-text-secondary mt-2 mb-6">{error}</p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {files.length > 0 && (
+                <button
+                  onClick={() => setAppState(AppState.FILES_LOADED)}
+                  className="px-5 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-zinc-600 transition-colors"
+                >
+                  Back to Files
+                </button>
+              )}
+              <button
+                onClick={handleReset}
+                className="px-6 py-2 bg-primary text-white font-semibold rounded-lg hover:bg-primary-hover transition-colors"
+              >
+                Try Again
+              </button>
+            </div>
           </div>
         );
       default:
@@ -100,7 +227,7 @@ const App: React.FC = () => {
   };
 
   return (
-   <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
+    <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
       <header className="text-center mb-10">
         <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-amber-400">
           GitHub README Generator
@@ -113,7 +240,7 @@ const App: React.FC = () => {
         {renderContent()}
       </main>
       <footer className="text-center mt-12">
-        <p className="text-sm text-border-color">Powered by Google Gemini & React</p>
+        <p className="text-sm text-border-color">Powered by Google Gemini &amp; React</p>
       </footer>
     </div>
   );
