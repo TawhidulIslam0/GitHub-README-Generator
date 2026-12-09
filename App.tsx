@@ -1,16 +1,31 @@
 import React, { useState, useCallback } from 'react';
-import { ProjectFile, AppState, UploadStats, ReadmeMode } from './types';
+import {
+  ProjectFile,
+  AppState,
+  UploadStats,
+  UploadProgress,
+  ReadmeMode,
+  ReadmeTone,
+} from './types';
 import FileUploader from './components/FileUploader';
 import ReadmeDisplay from './components/ReadmeDisplay';
 import Loader from './components/Loader';
 import { generateReadme } from './services/geminiService';
 import { BotIcon, FileIcon } from './components/icons';
 
+const TONE_OPTIONS: { value: ReadmeTone; label: string; hint: string }[] = [
+  { value: 'detailed', label: 'Detailed', hint: 'Full overview & architecture' },
+  { value: 'concise', label: 'Concise', hint: 'Short & scannable' },
+  { value: 'quickstart', label: 'Quickstart', hint: 'Setup & run steps first' },
+];
+
 const App: React.FC = () => {
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [uploadStats, setUploadStats] = useState<UploadStats | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [readmeMode, setReadmeMode] = useState<ReadmeMode>('fresh');
+  const [readmeTone, setReadmeTone] = useState<ReadmeTone>('detailed');
   const [showSkippedDetails, setShowSkippedDetails] = useState<boolean>(false);
   const [readmeContent, setReadmeContent] = useState<string>('');
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
@@ -19,6 +34,7 @@ const App: React.FC = () => {
   const handleFilesLoaded = (loadedFiles: ProjectFile[], stats: UploadStats) => {
     setFiles(loadedFiles);
     setUploadStats(stats);
+    setUploadProgress(null);
     setReadmeMode(stats.hasExistingReadme ? 'merge' : 'fresh');
     setShowSkippedDetails(false);
     setError(null);
@@ -34,21 +50,21 @@ const App: React.FC = () => {
     setAppState(AppState.GENERATING);
     setError(null);
     try {
-      const content = await generateReadme(files, readmeMode);
+      const content = await generateReadme(files, readmeMode, readmeTone);
       setReadmeContent(content);
       setAppState(AppState.SUCCESS);
     } catch (err: any) {
       setError(err?.message || 'An unknown error occurred.');
       setAppState(AppState.ERROR);
     }
-  }, [files, readmeMode]);
+  }, [files, readmeMode, readmeTone]);
 
   const handleRegenerate = useCallback(async () => {
     if (files.length === 0 || isRegenerating) return;
     setIsRegenerating(true);
     setError(null);
     try {
-      const content = await generateReadme(files, readmeMode);
+      const content = await generateReadme(files, readmeMode, readmeTone);
       setReadmeContent(content);
     } catch (err: any) {
       setError(err?.message || 'An unknown error occurred.');
@@ -56,12 +72,14 @@ const App: React.FC = () => {
     } finally {
       setIsRegenerating(false);
     }
-  }, [files, readmeMode, isRegenerating]);
+  }, [files, readmeMode, readmeTone, isRegenerating]);
 
   const handleReset = () => {
     setFiles([]);
     setUploadStats(null);
+    setUploadProgress(null);
     setReadmeMode('fresh');
+    setReadmeTone('detailed');
     setShowSkippedDetails(false);
     setReadmeContent('');
     setIsRegenerating(false);
@@ -85,7 +103,7 @@ const App: React.FC = () => {
         <div className="mb-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
           <div className="flex items-center justify-between gap-2">
             <span>
-              Skipped {uploadStats.skippedCount} ignored, binary, lock, or oversized file(s) to keep uploads fast and stay within token limits.
+              Skipped {uploadStats.skippedCount} ignored, binary, lock, sensitive, or oversized file(s).
             </span>
             <button
               type="button"
@@ -144,6 +162,27 @@ const App: React.FC = () => {
         </div>
       )}
 
+      <div className="mb-4 p-3.5 rounded-xl bg-background/60 border border-border-color">
+        <p className="text-sm font-medium text-text-primary mb-2">Style &amp; Focus</p>
+        <div className="grid grid-cols-3 gap-2">
+          {TONE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setReadmeTone(opt.value)}
+              className={`p-2 rounded-lg border text-left transition-colors ${
+                readmeTone === opt.value
+                  ? 'border-primary bg-primary/15 text-text-primary'
+                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <div className="text-xs sm:text-sm font-semibold">{opt.label}</div>
+              <div className="text-[11px] opacity-80 hidden sm:block">{opt.hint}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="max-h-60 overflow-y-auto pr-2 space-y-2">
         {files.map((file, index) => (
           <div key={index} className="flex items-center bg-background/50 p-2 rounded-md">
@@ -178,13 +217,20 @@ const App: React.FC = () => {
         return (
           <FileUploader
             onFilesLoaded={handleFilesLoaded}
-            setLoading={(loading) =>
-              setAppState(loading ? AppState.LOADING_FILES : AppState.IDLE)
-            }
+            onProgress={(prog) => setUploadProgress(prog)}
+            setLoading={(loading) => {
+              if (!loading) setUploadProgress(null);
+              setAppState(loading ? AppState.LOADING_FILES : AppState.IDLE);
+            }}
           />
         );
-      case AppState.LOADING_FILES:
-        return <Loader text="Reading files..." />;
+      case AppState.LOADING_FILES: {
+        const loaderText =
+          uploadProgress && uploadProgress.total > 0
+            ? `Scanning files... ${uploadProgress.processed.toLocaleString()} / ${uploadProgress.total.toLocaleString()} (${uploadProgress.loaded.toLocaleString()} kept)`
+            : 'Reading files...';
+        return <Loader text={loaderText} />;
+      }
       case AppState.FILES_LOADED:
         return renderFileList();
       case AppState.GENERATING:
@@ -193,6 +239,7 @@ const App: React.FC = () => {
         return (
           <ReadmeDisplay
             content={readmeContent}
+            onChange={setReadmeContent}
             onReset={handleReset}
             onRegenerate={handleRegenerate}
             isRegenerating={isRegenerating}
