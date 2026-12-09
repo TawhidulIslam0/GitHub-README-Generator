@@ -2,6 +2,13 @@ import React, { useState, useCallback, useRef } from 'react';
 import { ProjectFile } from '../types';
 import { UploadCloudIcon } from './icons';
 
+declare module 'react' {
+  interface InputHTMLAttributes<T> extends HTMLAttributes<T> {
+    webkitdirectory?: string | boolean;
+    directory?: string;
+  }
+}
+
 interface FileUploaderProps {
   onFilesLoaded: (files: ProjectFile[]) => void;
   setLoading: (loading: boolean) => void;
@@ -20,7 +27,6 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
           const content = e.target?.result as string;
           resolve({
             name: file.name,
-            // @ts-ignore - webkitRelativePath is non-standard but widely used
             path: file.webkitRelativePath || file.name,
             content: content,
           });
@@ -83,7 +89,6 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
         type="file"
         className="hidden"
         multiple
-        // @ts-ignore - webkitdirectory is non-standard but useful
         webkitdirectory="true"
         directory="true"
         onChange={handleChange}
@@ -99,6 +104,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
         Your files are processed locally in your browser and are not uploaded to any server until you generate the README.
       </p>
       <button
+        type="button"
         onClick={onButtonClick}
         className="mt-4 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary"
       >
