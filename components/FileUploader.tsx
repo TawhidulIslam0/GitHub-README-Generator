@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { ProjectFile } from '../types';
+import { ProjectFile, UploadStats } from '../types';
 import { UploadCloudIcon } from './icons';
 
 declare module 'react' {
@@ -10,48 +10,191 @@ declare module 'react' {
 }
 
 interface FileUploaderProps {
-  onFilesLoaded: (files: ProjectFile[]) => void;
+  onFilesLoaded: (files: ProjectFile[], stats: UploadStats) => void;
   setLoading: (loading: boolean) => void;
+}
+
+const IGNORED_DIR_SEGMENTS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  '.output',
+  'out',
+  'coverage',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.gradle',
+  '.dart_tool',
+  'target',
+  'vendor',
+]);
+
+const IGNORED_FILENAMES = new Set([
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'Cargo.lock',
+  'poetry.lock',
+  'Gemfile.lock',
+  'composer.lock',
+  '.DS_Store',
+  'Thumbs.db',
+]);
+
+const IGNORED_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.bmp', '.tiff',
+  '.mp4', '.mov', '.avi', '.mkv', '.mp3', '.wav', '.ogg', '.flac',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
+  '.zip', '.tar', '.gz', '.rar', '.7z',
+  '.exe', '.dll', '.so', '.dylib', '.bin', '.class', '.jar', '.war', '.pyc', '.o', '.a',
+  '.woff', '.woff2', '.ttf', '.eot',
+  '.sqlite', '.db', '.url', '.lnk', '.min.js', '.min.css', '.map',
+]);
+
+const MAX_RAW_FILE_BYTES = 512 * 1024; // 512 KB
+const FILE_READ_TIMEOUT_MS = 4000;
+
+function getNormalizedPath(file: File): string {
+  const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+  return rel.replace(/\\/g, '/');
+}
+
+function getExtension(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.min.js')) return '.min.js';
+  if (lower.endsWith('.min.css')) return '.min.css';
+  const dotIdx = lower.lastIndexOf('.');
+  return dotIdx >= 0 ? lower.slice(dotIdx) : '';
+}
+
+function shouldSkipFile(file: File, normalizedPath: string): string | null {
+  const parts = normalizedPath.split('/').filter(Boolean);
+  if (parts.some((segment) => IGNORED_DIR_SEGMENTS.has(segment))) {
+    return `Ignored directory (${normalizedPath})`;
+  }
+  if (IGNORED_FILENAMES.has(file.name)) {
+    return `Ignored lock/system file (${file.name})`;
+  }
+  const ext = getExtension(file.name);
+  if (ext && IGNORED_EXTENSIONS.has(ext)) {
+    return `Ignored binary/non-code file (${normalizedPath})`;
+  }
+  if (file.size > MAX_RAW_FILE_BYTES) {
+    return `Skipped large file >512KB (${normalizedPath})`;
+  }
+  return null;
+}
+
+function readFileWithTimeout(file: File, normalizedPath: string): Promise<ProjectFile> {
+  return new Promise<ProjectFile>((resolve, reject) => {
+    let settled = false;
+
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Timed out reading ${normalizedPath}`));
+      }
+    }, FILE_READ_TIMEOUT_MS);
+
+    const reader = new FileReader();
+
+    reader.onload = (e) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      const content = typeof e.target?.result === 'string' ? e.target.result : '';
+      if (content.includes('\u0000')) {
+        reject(new Error(`Binary content detected in ${normalizedPath}`));
+        return;
+      }
+      resolve({
+        name: file.name,
+        path: normalizedPath,
+        content,
+      });
+    };
+
+    reader.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error(`Error reading ${normalizedPath}`));
+    };
+
+    reader.readAsText(file);
+  });
 }
 
 const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }) => {
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleFiles = useCallback(async (selectedFiles: FileList) => {
-    setLoading(true);
-    const filePromises = Array.from(selectedFiles).map(file => {
-      return new Promise<ProjectFile>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const content = e.target?.result as string;
-          resolve({
-            name: file.name,
-            path: file.webkitRelativePath || file.name,
-            content: content,
-          });
-        };
-        reader.onerror = (e) => reject(e);
-        reader.readAsText(file);
-      });
-    });
+  const handleFiles = useCallback(
+    async (selectedFiles: FileList) => {
+      setLoading(true);
 
-    try {
-      const results = await Promise.all(filePromises);
-      onFilesLoaded(results);
-    } catch (error) {
-      console.error("Error reading files:", error);
-      // Handle error state in parent component by resetting the loader.
-      setLoading(false);
-    }
-  }, [onFilesLoaded, setLoading]);
+      const candidates: ProjectFile[] = [];
+      const skippedReasons: string[] = [];
+      const toRead: { file: File; path: string }[] = [];
+
+      Array.from(selectedFiles).forEach((file) => {
+        const normalizedPath = getNormalizedPath(file);
+        const skipReason = shouldSkipFile(file, normalizedPath);
+        if (skipReason) {
+          skippedReasons.push(skipReason);
+        } else {
+          toRead.push({ file, path: normalizedPath });
+        }
+      });
+
+      const results = await Promise.allSettled(
+        toRead.map(({ file, path }) => readFileWithTimeout(file, path))
+      );
+
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          candidates.push(res.value);
+        } else {
+          skippedReasons.push(
+            res.reason instanceof Error
+              ? res.reason.message
+              : `Unreadable file: ${toRead[idx]?.path}`
+          );
+        }
+      });
+
+      if (candidates.length === 0) {
+        console.error('No readable source files found:', skippedReasons);
+        setLoading(false);
+        return;
+      }
+
+      const hasExistingReadme = candidates.some(
+        (f) => f.name.toLowerCase() === 'readme.md'
+      );
+
+      onFilesLoaded(candidates, {
+        loadedCount: candidates.length,
+        skippedCount: skippedReasons.length,
+        skippedReasons,
+        hasExistingReadme,
+      });
+    },
+    [onFilesLoaded, setLoading]
+  );
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
+    if (e.type === 'dragenter' || e.type === 'dragover') {
       setDragActive(true);
-    } else if (e.type === "dragleave") {
+    } else if (e.type === 'dragleave') {
       setDragActive(false);
     }
   };
@@ -82,7 +225,9 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
       onDragOver={handleDrag}
       onDragLeave={handleDrag}
       onDrop={handleDrop}
-      className={`w-full max-w-2xl p-8 border-2 ${dragActive ? 'border-primary' : 'border-dashed border-border-color'} rounded-2xl text-center transition-all duration-300 bg-surface/50 flex flex-col items-center justify-center space-y-4`}
+      className={`w-full max-w-2xl p-8 border-2 ${
+        dragActive ? 'border-primary' : 'border-dashed border-border-color'
+      } rounded-2xl text-center transition-all duration-300 bg-surface/50 flex flex-col items-center justify-center space-y-4`}
     >
       <input
         ref={inputRef}
@@ -98,10 +243,10 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
       </div>
       <h2 className="text-2xl font-bold text-text-primary">Select your project folder</h2>
       <p className="text-text-secondary">
-        Drag & drop your project folder here, or click to select files.
+        Drag &amp; drop your project folder here, or click to select files.
       </p>
       <p className="text-xs text-border-color max-w-md">
-        Your files are processed locally in your browser and are not uploaded to any server until you generate the README.
+        Heavy folders, lockfiles, and binaries are filtered automatically before reading in your browser.
       </p>
       <button
         type="button"
