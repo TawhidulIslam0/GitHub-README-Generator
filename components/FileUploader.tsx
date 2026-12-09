@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { ProjectFile, UploadStats } from '../types';
+import { ProjectFile, UploadStats, UploadProgress } from '../types';
 import { UploadCloudIcon } from './icons';
 
 declare module 'react' {
@@ -11,6 +11,7 @@ declare module 'react' {
 
 interface FileUploaderProps {
   onFilesLoaded: (files: ProjectFile[], stats: UploadStats) => void;
+  onProgress?: (progress: UploadProgress) => void;
   setLoading: (loading: boolean) => void;
 }
 
@@ -47,6 +48,12 @@ const IGNORED_FILENAMES = new Set([
   'Thumbs.db',
 ]);
 
+const ALLOWED_ENV_EXAMPLES = new Set([
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+]);
+
 const IGNORED_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.bmp', '.tiff',
   '.mp4', '.mov', '.avi', '.mkv', '.mp3', '.wav', '.ogg', '.flac',
@@ -55,10 +62,12 @@ const IGNORED_EXTENSIONS = new Set([
   '.exe', '.dll', '.so', '.dylib', '.bin', '.class', '.jar', '.war', '.pyc', '.o', '.a',
   '.woff', '.woff2', '.ttf', '.eot',
   '.sqlite', '.db', '.url', '.lnk', '.min.js', '.min.css', '.map',
+  '.pem', '.key', '.p12', '.pfx',
 ]);
 
 const MAX_RAW_FILE_BYTES = 512 * 1024; // 512 KB
 const FILE_READ_TIMEOUT_MS = 4000;
+const PROGRESS_BATCH_SIZE = 250;
 
 function getNormalizedPath(file: File): string {
   const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
@@ -73,10 +82,19 @@ function getExtension(filename: string): string {
   return dotIdx >= 0 ? lower.slice(dotIdx) : '';
 }
 
+function isSensitiveEnvFile(filename: string): boolean {
+  const lower = filename.toLowerCase();
+  if (ALLOWED_ENV_EXAMPLES.has(lower)) return false;
+  return lower === '.env' || lower.startsWith('.env.');
+}
+
 function shouldSkipFile(file: File, normalizedPath: string): string | null {
   const parts = normalizedPath.split('/').filter(Boolean);
   if (parts.some((segment) => IGNORED_DIR_SEGMENTS.has(segment))) {
     return `Ignored directory (${normalizedPath})`;
+  }
+  if (isSensitiveEnvFile(file.name)) {
+    return `Skipped sensitive env file (${normalizedPath})`;
   }
   if (IGNORED_FILENAMES.has(file.name)) {
     return `Ignored lock/system file (${file.name})`;
@@ -131,7 +149,11 @@ function readFileWithTimeout(file: File, normalizedPath: string): Promise<Projec
   });
 }
 
-const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }) => {
+const FileUploader: React.FC<FileUploaderProps> = ({
+  onFilesLoaded,
+  onProgress,
+  setLoading,
+}) => {
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -139,11 +161,23 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
     async (selectedFiles: FileList) => {
       setLoading(true);
 
+      const allFiles = Array.from(selectedFiles);
+      const total = allFiles.length;
       const candidates: ProjectFile[] = [];
       const skippedReasons: string[] = [];
       const toRead: { file: File; path: string }[] = [];
 
-      Array.from(selectedFiles).forEach((file) => {
+      let processed = 0;
+
+      onProgress?.({
+        processed: 0,
+        total,
+        loaded: 0,
+        skipped: 0,
+      });
+
+      for (let i = 0; i < allFiles.length; i++) {
+        const file = allFiles[i];
         const normalizedPath = getNormalizedPath(file);
         const skipReason = shouldSkipFile(file, normalizedPath);
         if (skipReason) {
@@ -151,23 +185,44 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
         } else {
           toRead.push({ file, path: normalizedPath });
         }
-      });
+        processed += 1;
 
-      const results = await Promise.allSettled(
-        toRead.map(({ file, path }) => readFileWithTimeout(file, path))
-      );
-
-      results.forEach((res, idx) => {
-        if (res.status === 'fulfilled') {
-          candidates.push(res.value);
-        } else {
-          skippedReasons.push(
-            res.reason instanceof Error
-              ? res.reason.message
-              : `Unreadable file: ${toRead[idx]?.path}`
-          );
+        if (processed % PROGRESS_BATCH_SIZE === 0 || processed === total) {
+          onProgress?.({
+            processed,
+            total,
+            loaded: toRead.length,
+            skipped: skippedReasons.length,
+          });
+          await new Promise((r) => setTimeout(r, 0));
         }
-      });
+      }
+
+      for (let i = 0; i < toRead.length; i += PROGRESS_BATCH_SIZE) {
+        const chunk = toRead.slice(i, i + PROGRESS_BATCH_SIZE);
+        const results = await Promise.allSettled(
+          chunk.map(({ file, path }) => readFileWithTimeout(file, path))
+        );
+
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            candidates.push(res.value);
+          } else {
+            skippedReasons.push(
+              res.reason instanceof Error
+                ? res.reason.message
+                : `Unreadable file: ${chunk[idx]?.path}`
+            );
+          }
+        });
+
+        onProgress?.({
+          processed: total,
+          total,
+          loaded: candidates.length,
+          skipped: skippedReasons.length,
+        });
+      }
 
       if (candidates.length === 0) {
         console.error('No readable source files found:', skippedReasons);
@@ -186,7 +241,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
         hasExistingReadme,
       });
     },
-    [onFilesLoaded, setLoading]
+    [onFilesLoaded, onProgress, setLoading]
   );
 
   const handleDrag = (e: React.DragEvent) => {
@@ -246,7 +301,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({ onFilesLoaded, setLoading }
         Drag &amp; drop your project folder here, or click to select files.
       </p>
       <p className="text-xs text-border-color max-w-md">
-        Heavy folders, lockfiles, and binaries are filtered automatically before reading in your browser.
+        Heavy folders, lockfiles, binaries, and .env secrets are skipped automatically before reading.
       </p>
       <button
         type="button"
