@@ -11,7 +11,16 @@ export interface UploadStats {
   hasExistingReadme: boolean;
 }
 
+export interface UploadProgress {
+  processed: number;
+  total: number;
+  loaded: number;
+  skipped: number;
+}
+
 export type ReadmeMode = 'fresh' | 'merge';
+
+export type ReadmeTone = 'detailed' | 'concise' | 'quickstart';
 
 export enum AppState {
   IDLE,
