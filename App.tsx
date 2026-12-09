@@ -4,7 +4,7 @@ import FileUploader from './components/FileUploader';
 import ReadmeDisplay from './components/ReadmeDisplay';
 import Loader from './components/Loader';
 import { generateReadme } from './services/geminiService';
-import { BotIcon, FileIcon, CoffeeIcon } from './components/icons';
+import { BotIcon, FileIcon } from './components/icons';
 
 const App: React.FC = () => {
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
