@@ -262,7 +262,9 @@ const LineNumberedView: React.FC<{
         className="select-none pr-4 mr-4 border-r border-zinc-800 text-right text-zinc-500 leading-6 shrink-0"
       >
         {lines.map((_, idx) => (
-          <div key={idx}>{idx + 1}</div>
+          <div key={idx} className="h-6">
+            {idx + 1}
+          </div>
         ))}
       </div>
       {editable ? (
@@ -272,10 +274,10 @@ const LineNumberedView: React.FC<{
           onChange={(e) => onChange?.(e.target.value)}
           spellCheck={false}
           rows={Math.max(lines.length, 20)}
-          className="w-full bg-transparent text-zinc-100 leading-6 resize-none overflow-hidden focus:outline-none whitespace-pre-wrap break-words"
+          className="w-full bg-transparent text-zinc-100 leading-6 resize-none overflow-x-auto overflow-y-hidden focus:outline-none whitespace-pre"
         />
       ) : (
-        <pre className="w-full text-zinc-100 leading-6 whitespace-pre-wrap break-words m-0">
+        <pre className="w-full text-zinc-100 leading-6 whitespace-pre overflow-x-auto m-0">
           {content}
         </pre>
       )}
@@ -413,7 +415,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
         </div>
       </div>
 
-      <div className="readme-scroll bg-zinc-950/90 p-6 sm:p-8 rounded-b-xl border border-border-color h-[62vh] overflow-y-auto shadow-xl">
+      <div className="readme-scroll bg-zinc-950/90 p-6 sm:p-8 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl">
         {viewMode === 'preview' && <MarkdownPreview markdown={content} />}
         {viewMode === 'raw' && <LineNumberedView content={content} />}
         {viewMode === 'edit' && (
