@@ -35,18 +35,24 @@ function formatInline(rawText: string): string {
   // Links: [text](url)
   html = html.replace(
     /\[(.*?)\]\((.*?)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-orange-400 hover:text-orange-300 underline underline-offset-2">$1</a>'
+    '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-orange-600 dark:text-orange-400 hover:underline underline-offset-2">$1</a>'
   );
 
   // Inline code
   html = html.replace(
     /`([^`]+)`/g,
-    '<code class="bg-zinc-800 border border-zinc-700/80 text-orange-300 px-1.5 py-0.5 rounded text-[13px] font-mono">$1</code>'
+    '<code style="background: var(--color-inline-code-bg); color: var(--color-inline-code-text);" class="border border-border-color/70 px-1.5 py-0.5 rounded text-[13px] font-mono">$1</code>'
   );
 
   // Bold and Italic
-  html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="font-semibold text-white">$1</strong>');
-  html = html.replace(/\*(.*?)\*/g, '<em class="italic text-zinc-200">$1</em>');
+  html = html.replace(
+    /\*\*(.*?)\*\*/g,
+    '<strong class="font-semibold text-text-primary">$1</strong>'
+  );
+  html = html.replace(
+    /\*(.*?)\*/g,
+    '<em class="italic text-text-secondary">$1</em>'
+  );
 
   return html;
 }
@@ -90,13 +96,13 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
           i++; // skip closing ```
         }
         out.push(
-          `<div class="${indentClass} my-3 rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden">` +
+          `<div style="background: var(--color-code-bg);" class="${indentClass} my-3 rounded-lg border border-border-color overflow-hidden">` +
             (lang
-              ? `<div class="px-3.5 py-1.5 text-[11px] uppercase tracking-wider text-zinc-400 bg-zinc-900/90 border-b border-zinc-800 font-mono">${escapeHtml(
+              ? `<div style="background: var(--color-code-surface);" class="px-3.5 py-1.5 text-[11px] uppercase tracking-wider text-text-secondary border-b border-border-color font-mono">${escapeHtml(
                   lang
                 )}</div>`
               : '') +
-            `<pre class="p-3.5 overflow-x-auto text-sm font-mono text-zinc-200 leading-relaxed m-0"><code>${escapeHtml(
+            `<pre class="p-3.5 overflow-x-auto text-sm font-mono text-text-primary leading-relaxed m-0"><code>${escapeHtml(
               codeLines.join('\n')
             )}</code></pre></div>`
         );
@@ -112,7 +118,7 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
       // Horizontal rule
       if (/^---+$/.test(trimmed)) {
         closeLists();
-        out.push('<hr class="my-6 border-zinc-800" />');
+        out.push('<hr class="my-6 border-border-color" />');
         i++;
         continue;
       }
@@ -125,15 +131,15 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         const content = formatInline(headingMatch[2]);
         if (level === 1) {
           out.push(
-            `<h1 class="text-3xl font-extrabold text-white tracking-tight mt-2 mb-3 pb-2 border-b border-zinc-800">${content}</h1>`
+            `<h1 class="text-3xl font-extrabold text-text-primary tracking-tight mt-2 mb-3 pb-2 border-b border-border-color">${content}</h1>`
           );
         } else if (level === 2) {
           out.push(
-            `<h2 class="text-xl font-bold text-white mt-6 mb-3 flex items-center gap-2">${content}</h2>`
+            `<h2 class="text-xl font-bold text-text-primary mt-6 mb-3 flex items-center gap-2">${content}</h2>`
           );
         } else {
           out.push(
-            `<h3 class="text-base font-semibold text-orange-300 mt-4 mb-2">${content}</h3>`
+            `<h3 class="text-base font-semibold text-orange-600 dark:text-orange-300 mt-4 mb-2">${content}</h3>`
           );
         }
         i++;
@@ -149,7 +155,7 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
           i++;
         }
         out.push(
-          `<blockquote class="my-3 pl-4 pr-3 py-2.5 border-l-4 border-orange-500/80 bg-zinc-900/70 rounded-r-lg text-sm text-zinc-300">${quoteLines
+          `<blockquote style="background: var(--color-blockquote-bg); color: var(--color-blockquote-text);" class="my-3 pl-4 pr-3 py-2.5 border-l-4 border-orange-500/80 rounded-r-lg text-sm">${quoteLines
             .map(formatInline)
             .join('<br/>')}</blockquote>`
         );
@@ -164,7 +170,7 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
           inUl = false;
         }
         if (!inOl) {
-          out.push('<ol class="my-3 ml-6 list-decimal space-y-2 text-zinc-200">');
+          out.push('<ol class="my-3 ml-6 list-decimal space-y-2 text-text-primary">');
           inOl = true;
         }
         out.push(`<li class="pl-1 leading-relaxed">${formatInline(olMatch[2])}</li>`);
@@ -181,12 +187,12 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
           inOl = false;
         }
         if (!inUl && !isNested) {
-          out.push('<ul class="my-3 ml-6 list-disc space-y-2 text-zinc-200">');
+          out.push('<ul class="my-3 ml-6 list-disc space-y-2 text-text-primary">');
           inUl = true;
         }
         if (isNested) {
           out.push(
-            `<div class="ml-6 my-1 flex items-start gap-2 text-sm text-zinc-300"><span class="text-orange-400 mt-0.5">•</span><span>${formatInline(
+            `<div class="ml-6 my-1 flex items-start gap-2 text-sm text-text-secondary"><span class="text-orange-500 mt-0.5">•</span><span>${formatInline(
               ulMatch[2]
             )}</span></div>`
           );
@@ -223,7 +229,7 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         i++;
       }
       out.push(
-        `<p class="my-3 text-zinc-300 leading-relaxed">${paraLines
+        `<p class="my-3 text-text-secondary leading-relaxed">${paraLines
           .map(formatInline)
           .join(' ')}</p>`
       );
@@ -259,7 +265,7 @@ const LineNumberedView: React.FC<{
     <div className="flex font-mono text-sm min-h-full">
       <div
         aria-hidden="true"
-        className="select-none pr-4 mr-4 border-r border-zinc-800 text-right text-zinc-500 leading-6 shrink-0"
+        className="select-none pr-4 mr-4 border-r border-border-color text-right text-text-secondary/70 leading-6 shrink-0"
       >
         {lines.map((_, idx) => (
           <div key={idx} className="h-6">
@@ -274,10 +280,10 @@ const LineNumberedView: React.FC<{
           onChange={(e) => onChange?.(e.target.value)}
           spellCheck={false}
           rows={Math.max(lines.length, 20)}
-          className="w-full bg-transparent text-zinc-100 leading-6 resize-none overflow-x-auto overflow-y-hidden focus:outline-none whitespace-pre"
+          className="w-full bg-transparent text-text-primary leading-6 resize-none overflow-x-auto overflow-y-hidden focus:outline-none whitespace-pre"
         />
       ) : (
-        <pre className="w-full text-zinc-100 leading-6 whitespace-pre overflow-x-auto m-0">
+        <pre className="w-full text-text-primary leading-6 whitespace-pre overflow-x-auto m-0">
           {content}
         </pre>
       )}
@@ -348,11 +354,11 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
           background: transparent;
         }
         .readme-scroll::-webkit-scrollbar-thumb {
-          background: rgba(161, 161, 170, 0.25);
+          background: var(--color-scrollbar-thumb);
           border-radius: 9999px;
         }
         .readme-scroll::-webkit-scrollbar-thumb:hover {
-          background: rgba(161, 161, 170, 0.45);
+          background: var(--color-scrollbar-thumb-hover);
         }
       `}</style>
 
@@ -361,7 +367,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
           <span className="text-sm font-semibold text-text-primary border-b-2 border-primary px-2 py-1">
             README.md
           </span>
-          <span className="text-xs text-text-secondary/80 bg-background/60 px-2.5 py-1 rounded-full border border-border-color/70">
+          <span className="text-xs text-text-secondary bg-background/70 px-2.5 py-1 rounded-full border border-border-color/70">
             {lineCount} {lineCount === 1 ? 'line' : 'lines'}
           </span>
           <div className="inline-flex rounded-lg bg-background/80 p-1 border border-border-color text-xs">
@@ -384,7 +390,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
 
         <div className="flex items-center gap-2">
           {(copied || downloaded) && (
-            <span className="text-xs font-medium text-emerald-400 px-2">
+            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 px-2">
               {copied ? 'Copied to clipboard!' : 'Downloaded README.md!'}
             </span>
           )}
@@ -392,11 +398,11 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
             type="button"
             onClick={handleCopy}
             title={copied ? 'Copied!' : 'Copy Markdown'}
-            className="px-3 py-1.5 rounded-lg bg-background/60 hover:bg-white/10 border border-border-color/70 text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1.5 text-xs font-medium"
+            className="px-3 py-1.5 rounded-lg bg-background/70 hover:bg-secondary border border-border-color/70 text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1.5 text-xs font-medium"
             aria-label="Copy Markdown"
           >
             {copied ? (
-              <CheckIcon className="h-4 w-4 text-green-400" />
+              <CheckIcon className="h-4 w-4 text-emerald-500 dark:text-green-400" />
             ) : (
               <CopyIcon className="h-4 w-4" />
             )}
@@ -406,7 +412,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
             type="button"
             onClick={handleDownload}
             title="Download .md file"
-            className="px-3 py-1.5 rounded-lg bg-background/60 hover:bg-white/10 border border-border-color/70 text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1.5 text-xs font-medium"
+            className="px-3 py-1.5 rounded-lg bg-background/70 hover:bg-secondary border border-border-color/70 text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1.5 text-xs font-medium"
             aria-label="Download .md file"
           >
             <DownloadIcon className="h-4 w-4" />
@@ -415,7 +421,10 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
         </div>
       </div>
 
-      <div className="readme-scroll bg-zinc-950/90 p-6 sm:p-8 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl">
+      <div
+        style={{ background: 'var(--color-code-bg)' }}
+        className="readme-scroll p-6 sm:p-8 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl"
+      >
         {viewMode === 'preview' && <MarkdownPreview markdown={content} />}
         {viewMode === 'raw' && <LineNumberedView content={content} />}
         {viewMode === 'edit' && (
@@ -433,7 +442,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
             type="button"
             onClick={onRegenerate}
             disabled={isRegenerating}
-            className="px-5 py-2.5 bg-secondary text-text-primary font-semibold rounded-lg hover:bg-zinc-600 disabled:opacity-50 transition-colors"
+            className="px-5 py-2.5 bg-secondary text-text-primary font-semibold rounded-lg hover:bg-secondary-hover disabled:opacity-50 transition-colors"
           >
             {isRegenerating ? 'Regenerating...' : 'Regenerate'}
           </button>
