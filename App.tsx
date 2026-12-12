@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   ProjectFile,
   AppState,
@@ -13,13 +13,25 @@ import Loader from './components/Loader';
 import { generateReadme } from './services/geminiService';
 import { BotIcon, FileIcon } from './components/icons';
 
+type ThemeMode = 'dark' | 'light';
+
 const TONE_OPTIONS: { value: ReadmeTone; label: string; hint: string }[] = [
   { value: 'detailed', label: 'Detailed', hint: 'Full overview & architecture' },
   { value: 'concise', label: 'Concise', hint: 'Short & scannable' },
   { value: 'quickstart', label: 'Quickstart', hint: 'Setup & run steps first' },
 ];
 
+function getInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem('theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
 const App: React.FC = () => {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [uploadStats, setUploadStats] = useState<UploadStats | null>(null);
@@ -30,6 +42,21 @@ const App: React.FC = () => {
   const [readmeContent, setReadmeContent] = useState<string>('');
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.remove('light', 'dark');
+    root.classList.add(theme);
+    try {
+      localStorage.setItem('theme', theme);
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   const handleFilesLoaded = (loadedFiles: ProjectFile[], stats: UploadStats) => {
     setFiles(loadedFiles);
@@ -100,7 +127,7 @@ const App: React.FC = () => {
       </div>
 
       {uploadStats && uploadStats.skippedCount > 0 && (
-        <div className="mb-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+        <div className="mb-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
           <div className="flex items-center justify-between gap-2">
             <span>
               Skipped {uploadStats.skippedCount} ignored, binary, lock, sensitive, or oversized file(s).
@@ -108,13 +135,13 @@ const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowSkippedDetails((prev) => !prev)}
-              className="underline font-medium shrink-0 hover:text-white"
+              className="underline font-medium shrink-0 hover:text-text-primary"
             >
               {showSkippedDetails ? 'Hide' : 'Details'}
             </button>
           </div>
           {showSkippedDetails && (
-            <ul className="mt-2 max-h-28 overflow-y-auto space-y-1 text-[11px] text-amber-100/80 list-disc list-inside">
+            <ul className="mt-2 max-h-28 overflow-y-auto space-y-1 text-[11px] opacity-90 list-disc list-inside">
               {uploadStats.skippedReasons.slice(0, 100).map((reason, idx) => (
                 <li key={idx} className="truncate">
                   {reason}
@@ -131,7 +158,7 @@ const App: React.FC = () => {
       {uploadStats?.hasExistingReadme && (
         <div className="mb-4 p-3.5 rounded-xl bg-background/60 border border-border-color">
           <p className="text-sm font-medium text-text-primary mb-2">
-            Existing <code className="text-orange-400">README.md</code> detected
+            Existing <code className="text-orange-500 dark:text-orange-400">README.md</code> detected
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
@@ -140,7 +167,7 @@ const App: React.FC = () => {
               className={`p-2.5 rounded-lg border text-left transition-colors ${
                 readmeMode === 'merge'
                   ? 'border-primary bg-primary/15 text-text-primary'
-                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+                  : 'border-border-color bg-surface/60 text-text-secondary hover:text-text-primary'
               }`}
             >
               <div className="text-sm font-semibold">Update &amp; Merge</div>
@@ -152,7 +179,7 @@ const App: React.FC = () => {
               className={`p-2.5 rounded-lg border text-left transition-colors ${
                 readmeMode === 'fresh'
                   ? 'border-primary bg-primary/15 text-text-primary'
-                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+                  : 'border-border-color bg-surface/60 text-text-secondary hover:text-text-primary'
               }`}
             >
               <div className="text-sm font-semibold">Generate Fresh</div>
@@ -173,7 +200,7 @@ const App: React.FC = () => {
               className={`p-2 rounded-lg border text-left transition-colors ${
                 readmeTone === opt.value
                   ? 'border-primary bg-primary/15 text-text-primary'
-                  : 'border-border-color bg-surface/40 text-text-secondary hover:text-text-primary'
+                  : 'border-border-color bg-surface/60 text-text-secondary hover:text-text-primary'
               }`}
             >
               <div className="text-xs sm:text-sm font-semibold">{opt.label}</div>
@@ -185,7 +212,7 @@ const App: React.FC = () => {
 
       <div className="max-h-60 overflow-y-auto pr-2 space-y-2">
         {files.map((file, index) => (
-          <div key={index} className="flex items-center bg-background/50 p-2 rounded-md">
+          <div key={index} className="flex items-center bg-background/60 p-2 rounded-md border border-border-color/50">
             <FileIcon className="h-5 w-5 text-text-secondary mr-3 flex-shrink-0" />
             <span className="text-sm text-text-secondary truncate">{file.path}</span>
           </div>
@@ -204,7 +231,7 @@ const App: React.FC = () => {
 
       <button
         onClick={handleReset}
-        className="w-full mt-3 px-6 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-zinc-600 transition-colors"
+        className="w-full mt-3 px-6 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-secondary-hover transition-colors"
       >
         Back
       </button>
@@ -248,13 +275,13 @@ const App: React.FC = () => {
       case AppState.ERROR:
         return (
           <div className="w-full max-w-lg text-center p-8 bg-surface rounded-2xl border border-red-500/50">
-            <h2 className="text-2xl font-bold text-red-400">Generation Failed</h2>
+            <h2 className="text-2xl font-bold text-red-500 dark:text-red-400">Generation Failed</h2>
             <p className="text-text-secondary mt-2 mb-6">{error}</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               {files.length > 0 && (
                 <button
                   onClick={() => setAppState(AppState.FILES_LOADED)}
-                  className="px-5 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-zinc-600 transition-colors"
+                  className="px-5 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-secondary-hover transition-colors"
                 >
                   Back to Files
                 </button>
@@ -274,9 +301,36 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8">
+    <div className="min-h-screen bg-background text-text-primary flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8 relative">
+      <div className="w-full max-w-5xl flex justify-end mb-4 sm:mb-2">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="px-3.5 py-2 rounded-xl bg-surface hover:bg-secondary border border-border-color text-text-primary text-xs font-semibold flex items-center gap-2 shadow-sm transition-colors"
+        >
+          {theme === 'dark' ? (
+            <>
+              <svg className="h-4 w-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+              <span>Light Mode</span>
+            </>
+          ) : (
+            <>
+              <svg className="h-4 w-4 text-zinc-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+              <span>Dark Mode</span>
+            </>
+          )}
+        </button>
+      </div>
+
       <header className="text-center mb-10">
-        <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-amber-400">
+        <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-amber-500 dark:from-orange-400 dark:to-amber-400">
           GitHub README Generator
         </h1>
         <p className="mt-3 text-lg text-text-secondary max-w-2xl mx-auto">
@@ -287,7 +341,7 @@ const App: React.FC = () => {
         {renderContent()}
       </main>
       <footer className="text-center mt-12">
-        <p className="text-sm text-border-color">Powered by Google Gemini &amp; React</p>
+        <p className="text-sm text-text-secondary/80">Powered by Google Gemini &amp; React</p>
       </footer>
     </div>
   );
