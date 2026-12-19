@@ -3,6 +3,7 @@ import { CopyIcon, DownloadIcon, CheckIcon } from './icons';
 
 interface ReadmeDisplayProps {
   content: string;
+  generationKey?: number;
   onChange?: (updatedContent: string) => void;
   onReset: () => void;
   onRegenerate?: () => void;
@@ -306,7 +307,7 @@ const LineNumberedView: React.FC<{
   }, [content, editable]);
 
   return (
-    <div className="flex font-mono text-sm min-h-full">
+    <div className="flex font-mono text-sm min-h-full pb-8">
       <div
         aria-hidden="true"
         className="select-none pr-4 mr-4 border-r border-border-color text-right text-text-secondary/70 leading-6 shrink-0"
@@ -324,10 +325,10 @@ const LineNumberedView: React.FC<{
           onChange={(e) => onChange?.(e.target.value)}
           spellCheck={false}
           rows={Math.max(lines.length, 20)}
-          className="w-full bg-transparent text-text-primary leading-6 resize-none overflow-x-auto overflow-y-hidden focus:outline-none whitespace-pre"
+          className="w-full bg-transparent text-text-primary leading-6 resize-none overflow-x-auto overflow-y-hidden focus:outline-none whitespace-pre pb-4"
         />
       ) : (
-        <pre className="w-full text-text-primary leading-6 whitespace-pre overflow-x-auto m-0">
+        <pre className="w-full text-text-primary leading-6 whitespace-pre overflow-x-auto m-0 pb-4">
           {content}
         </pre>
       )}
@@ -337,6 +338,7 @@ const LineNumberedView: React.FC<{
 
 const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
   content,
+  generationKey = 0,
   onChange,
   onReset,
   onRegenerate,
@@ -345,10 +347,17 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
   const [lastAction, setLastAction] = useState<'copied' | 'downloaded' | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'raw' | 'edit'>('preview');
   const [baselineContent, setBaselineContent] = useState(content);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      setBaselineContent(content);
+      return;
+    }
     setBaselineContent(content);
-  }, [content]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generationKey]);
 
   const handleCopy = async () => {
     try {
@@ -387,7 +396,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
   const isDirty = content !== baselineContent;
 
   return (
-   <div className="w-full max-w-4xl mx-auto flex flex-col">
+    <div className="w-full max-w-4xl mx-auto flex flex-col">
       <style>{`
         .readme-scroll::-webkit-scrollbar {
           width: 8px;
@@ -475,7 +484,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
 
       <div
         style={{ background: 'var(--color-code-bg)' }}
-        className="readme-scroll p-6 sm:p-8 pb-10 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl"
+        className="readme-scroll p-6 sm:p-8 pb-12 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl"
       >
         {viewMode === 'preview' && <MarkdownPreview markdown={content} />}
         {viewMode === 'raw' && <LineNumberedView content={content} />}
