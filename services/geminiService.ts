@@ -8,6 +8,7 @@ if (!apiKey) {
 
 const ai = new GoogleGenAI({ apiKey });
 
+const MODEL_NAME = "gemini-3.5-flash-lite";
 const MAX_CONTENT_LENGTH = 50000;
 const MAX_SINGLE_FILE_CHARS = 8000;
 const MAX_TREE_LINES = 200;
@@ -74,12 +75,21 @@ function formatProjectFiles(
     treeLines.push(`- ... (${filesForContext.length - MAX_TREE_LINES} more files)`);
   }
 
-  let combinedContent = `Project file structure (${filesForContext.length} files):\n${treeLines.join("\n")}\n\nKey file contents:\n\n`;
+  const rootNote =
+    mode === "merge" && existingReadmeFile
+      ? "\n(Note: An existing README.md at the root is provided separately for merging.)"
+      : "";
+
+  let combinedContent =
+    `Project file structure (${filesForContext.length} files):${rootNote}\n` +
+    `${treeLines.join("\n")}\n\nKey file contents:\n\n`;
 
   for (const file of sortedFiles) {
     const remainingBudget = MAX_CONTENT_LENGTH - combinedContent.length;
     if (remainingBudget <= 250) {
-      console.warn(`Skipping content of ${file.name} and remaining files to stay within token limits.`);
+      console.warn(
+        `Skipping content of ${file.name} and remaining files to stay within token limits.`
+      );
       break;
     }
 
@@ -143,7 +153,7 @@ const generateReadmePrompt = (
     ${getToneInstruction(tone)}
 
     **Instructions:**
-1. **Analyze the Code:** Infer the project's purpose, main language, framework, and key dependencies strictly from the file structure and content.
+1. **Analyze the Code:** Infer the project's purpose, main language, framework, build tool, and key dependencies strictly from the file structure and contents (treat package manifests, scripts, and config files as ground truth—never guess Create React App if Vite or another bundler is configured).
 2. **Avoid Invented Facts:** Do NOT assume a specific license (such as MIT) unless a LICENSE file, manifest, or existing README explicitly states one; if none is found, state that no license file was detected. Do NOT guess live/deployed URLs unless present in the project files or existing README.
 3. **Use Markdown:** Output ONLY valid Markdown. Do not wrap the entire output in \`\`\`markdown fences or JSON. Avoid excessive blank lines.
 4. **Include Relevant Badges:** Add shields.io badges only for technologies or facts clearly supported by the project files.
@@ -174,17 +184,34 @@ function cleanMarkdownOutput(rawText: string): string {
   if (match && match[1]) {
     cleaned = match[1].trim();
   }
-  // Collapse 3+ consecutive newlines into a clean single blank line
   cleaned = cleaned.replace(/\n{3,}/g, "\n\n");
   return cleaned;
 }
 
+function isAbortError(error: unknown): boolean {
+  if (!error) return false;
+  const errObj = error as { name?: string; message?: string };
+  return (
+    errObj.name === "AbortError" ||
+    (typeof errObj.message === "string" &&
+      errObj.message.toLowerCase().includes("aborted"))
+  );
+}
+
 function formatFriendlyError(error: unknown): Error {
+  if (isAbortError(error)) {
+    return new Error("README generation was cancelled.");
+  }
+
   const errObj = error as { status?: number; message?: string };
   const status = errObj?.status;
   const rawMessage = errObj?.message || String(error || "");
 
-  if (status === 429 || rawMessage.includes("429") || rawMessage.includes("RESOURCE_EXHAUSTED")) {
+  if (
+    status === 429 ||
+    rawMessage.includes("429") ||
+    rawMessage.includes("RESOURCE_EXHAUSTED")
+  ) {
     const retryMatch =
       rawMessage.match(/retry in\s+([\d.]+)s/i) ||
       rawMessage.match(/"retryDelay":"(\d+)s"/i);
@@ -194,37 +221,62 @@ function formatFriendlyError(error: unknown): Error {
     return new Error(`Gemini rate or input-token limit exceeded (429).${waitText}`);
   }
 
-  if (status === 401 || status === 403 || rawMessage.toLowerCase().includes("api key")) {
-    return new Error("Invalid or missing Gemini API key. Check your .env configuration and try again.");
+  if (
+    status === 401 ||
+    status === 403 ||
+    rawMessage.toLowerCase().includes("api key")
+  ) {
+    return new Error(
+      "Invalid or missing Gemini API key. Check your .env configuration and try again."
+    );
   }
 
   if (rawMessage.toLowerCase().includes("timed out")) {
-    return new Error("Request timed out while generating the README. Try a smaller folder or retry.");
+    return new Error(
+      "Request timed out while generating the README. Try a smaller folder or retry."
+    );
   }
 
   if (rawMessage.toLowerCase().includes("empty response")) {
-    return new Error("Gemini returned an empty response. Please try generating again.");
+    return new Error(
+      "Gemini returned an empty response. Please try generating again."
+    );
   }
 
   return new Error(`Failed to generate README: ${rawMessage}`);
 }
 
-async function callGeminiWithTimeout(prompt: string): Promise<string> {
-  let timeoutId: number | undefined;
+async function callGeminiWithTimeout(
+  prompt: string,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
 
-  const timeoutPromise = new Promise<never>((_, reject) => {
+  let timeoutId: number | undefined;
+  let onAbort: (() => void) | undefined;
+
+  const abortPromise = new Promise<never>((_, reject) => {
     timeoutId = window.setTimeout(() => {
       reject(new Error("Request timed out while waiting for Gemini."));
     }, REQUEST_TIMEOUT_MS);
+
+    if (signal) {
+      onAbort = () => {
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
   });
 
   try {
     const response = await Promise.race([
       ai.models.generateContent({
-        model: "gemini-3.5-flash-lite",
+        model: MODEL_NAME,
         contents: prompt,
       }),
-      timeoutPromise,
+      abortPromise,
     ]);
 
     const text = response?.text;
@@ -237,13 +289,17 @@ async function callGeminiWithTimeout(prompt: string): Promise<string> {
     if (timeoutId !== undefined) {
       window.clearTimeout(timeoutId);
     }
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
   }
 }
 
 export const generateReadme = async (
   files: ProjectFile[],
   mode: ReadmeMode = "fresh",
-  tone: ReadmeTone = "detailed"
+  tone: ReadmeTone = "detailed",
+  signal?: AbortSignal
 ): Promise<string> => {
   if (!files || files.length === 0) {
     throw new Error("No files provided.");
@@ -251,12 +307,32 @@ export const generateReadme = async (
 
   const { summary, existingReadme } = formatProjectFiles(files, mode);
   const prompt = generateReadmePrompt(summary, mode, tone, existingReadme);
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+        return;
+      }
+      const id = window.setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        window.clearTimeout(id);
+        cleanup();
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      };
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return await callGeminiWithTimeout(prompt);
+      return await callGeminiWithTimeout(prompt, signal);
     } catch (error) {
+      if (isAbortError(error)) {
+        throw formatFriendlyError(error);
+      }
       const friendlyError = formatFriendlyError(error);
       const is429 = friendlyError.message.includes("(429)");
       if (is429 && attempt === 0) {
