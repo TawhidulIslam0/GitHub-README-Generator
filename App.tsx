@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   ProjectFile,
   AppState,
@@ -43,6 +43,9 @@ const App: React.FC = () => {
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef<number>(0);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('light', 'dark');
@@ -54,11 +57,31 @@ const App: React.FC = () => {
     }
   }, [theme]);
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  const cancelInFlightRequest = useCallback(() => {
+    requestIdRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+  }, []);
+
+  const handleCancelGeneration = useCallback(() => {
+    cancelInFlightRequest();
+    setIsRegenerating(false);
+    setError(null);
+    setAppState(files.length > 0 ? AppState.FILES_LOADED : AppState.IDLE);
+  }, [cancelInFlightRequest, files.length]);
+
   const handleFilesLoaded = (loadedFiles: ProjectFile[], stats: UploadStats) => {
+    cancelInFlightRequest();
     setFiles(loadedFiles);
     setUploadStats(stats);
     setUploadProgress(null);
@@ -74,34 +97,79 @@ const App: React.FC = () => {
       setAppState(AppState.ERROR);
       return;
     }
+
+    cancelInFlightRequest();
+    const requestId = requestIdRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setAppState(AppState.GENERATING);
     setError(null);
+
     try {
-      const content = await generateReadme(files, readmeMode, readmeTone);
+      const content = await generateReadme(
+        files,
+        readmeMode,
+        readmeTone,
+        controller.signal
+      );
+      if (requestId !== requestIdRef.current) return;
       setReadmeContent(content);
       setAppState(AppState.SUCCESS);
     } catch (err: any) {
-      setError(err?.message || 'An unknown error occurred.');
-      setAppState(AppState.ERROR);
-    }
-  }, [files, readmeMode, readmeTone]);
-
-  const handleRegenerate = useCallback(async () => {
-    if (files.length === 0 || isRegenerating) return;
-    setIsRegenerating(true);
-    setError(null);
-    try {
-      const content = await generateReadme(files, readmeMode, readmeTone);
-      setReadmeContent(content);
-    } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
+      if (controller.signal.aborted) {
+        setAppState(AppState.FILES_LOADED);
+        return;
+      }
       setError(err?.message || 'An unknown error occurred.');
       setAppState(AppState.ERROR);
     } finally {
-      setIsRegenerating(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-  }, [files, readmeMode, readmeTone, isRegenerating]);
+  }, [files, readmeMode, readmeTone, cancelInFlightRequest]);
+
+  const handleRegenerate = useCallback(async () => {
+    if (files.length === 0 || isRegenerating) return;
+
+    cancelInFlightRequest();
+    const requestId = requestIdRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setIsRegenerating(true);
+    setError(null);
+
+    try {
+      const content = await generateReadme(
+        files,
+        readmeMode,
+        readmeTone,
+        controller.signal
+      );
+      if (requestId !== requestIdRef.current) return;
+      setReadmeContent(content);
+    } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
+      if (controller.signal.aborted) {
+        return;
+      }
+      setError(err?.message || 'An unknown error occurred.');
+      setAppState(AppState.ERROR);
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (requestId === requestIdRef.current) {
+        setIsRegenerating(false);
+      }
+    }
+  }, [files, readmeMode, readmeTone, isRegenerating, cancelInFlightRequest]);
 
   const handleReset = () => {
+    cancelInFlightRequest();
     setFiles([]);
     setUploadStats(null);
     setUploadProgress(null);
@@ -210,31 +278,38 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      <div className="max-h-60 overflow-y-auto pr-2 space-y-2">
-        {files.map((file, index) => (
-          <div key={index} className="flex items-center bg-background/60 p-2 rounded-md border border-border-color/50">
+      <div className="max-h-60 overflow-y-auto pr-2 pb-2 space-y-2">
+        {files.map((file) => (
+          <div
+            key={file.path}
+            className="flex items-center bg-background/60 p-2 rounded-md border border-border-color/50"
+          >
             <FileIcon className="h-5 w-5 text-text-secondary mr-3 flex-shrink-0" />
             <span className="text-sm text-text-secondary truncate">{file.path}</span>
           </div>
         ))}
       </div>
 
-      <button
-        onClick={handleGenerate}
-        className="w-full mt-6 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary flex items-center justify-center"
-      >
-        <BotIcon className="h-5 w-5 mr-2" />
-        {uploadStats?.hasExistingReadme && readmeMode === 'merge'
-          ? 'Merge & Generate README'
-          : 'Generate README'}
-      </button>
+      <div className="mt-6 flex flex-col sm:flex-row gap-3">
+        <button
+          type="button"
+          onClick={handleGenerate}
+          className="flex-1 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary flex items-center justify-center"
+        >
+          <BotIcon className="h-5 w-5 mr-2" />
+          {uploadStats?.hasExistingReadme && readmeMode === 'merge'
+            ? 'Merge & Generate README'
+            : 'Generate README'}
+        </button>
 
-      <button
-        onClick={handleReset}
-        className="w-full mt-3 px-6 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-secondary-hover transition-colors"
-      >
-        Back
-      </button>
+        <button
+          type="button"
+          onClick={handleReset}
+          className="sm:w-auto px-5 py-3 bg-secondary text-text-primary font-medium rounded-lg hover:bg-secondary-hover transition-colors"
+        >
+          Back
+        </button>
+      </div>
     </div>
   );
 
@@ -261,7 +336,13 @@ const App: React.FC = () => {
       case AppState.FILES_LOADED:
         return renderFileList();
       case AppState.GENERATING:
-        return <Loader text="AI is crafting your README..." />;
+        return (
+          <Loader
+            text="AI is crafting your README..."
+            subtext={`${files.length} files • ${readmeMode === 'merge' ? 'Merge' : 'Fresh'} • ${readmeTone}`}
+            onCancel={handleCancelGeneration}
+          />
+        );
       case AppState.SUCCESS:
         return (
           <ReadmeDisplay
@@ -280,6 +361,7 @@ const App: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-3">
               {files.length > 0 && (
                 <button
+                  type="button"
                   onClick={() => setAppState(AppState.FILES_LOADED)}
                   className="px-5 py-2 bg-secondary text-text-primary font-medium rounded-lg hover:bg-secondary-hover transition-colors"
                 >
@@ -287,6 +369,7 @@ const App: React.FC = () => {
                 </button>
               )}
               <button
+                type="button"
                 onClick={handleReset}
                 className="px-6 py-2 bg-primary text-white font-semibold rounded-lg hover:bg-primary-hover transition-colors"
               >
