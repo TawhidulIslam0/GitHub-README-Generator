@@ -155,10 +155,13 @@ const FileUploader: React.FC<FileUploaderProps> = ({
   setLoading,
 }) => {
   const [dragActive, setDragActive] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dragDepthRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = useCallback(
     async (selectedFiles: FileList) => {
+      setErrorMessage(null);
       setLoading(true);
 
       const allFiles = Array.from(selectedFiles);
@@ -225,7 +228,11 @@ const FileUploader: React.FC<FileUploaderProps> = ({
       }
 
       if (candidates.length === 0) {
-        console.error('No readable source files found:', skippedReasons);
+        setErrorMessage(
+          skippedReasons.length > 0
+            ? `No readable source files found (${skippedReasons.length} skipped as ignored, binary, or oversized).`
+            : 'No files were detected in that selection.'
+        );
         setLoading(false);
         return;
       }
@@ -244,12 +251,28 @@ const FileUploader: React.FC<FileUploaderProps> = ({
     [onFilesLoaded, onProgress, setLoading]
   );
 
-  const handleDrag = (e: React.DragEvent) => {
+  const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
+    dragDepthRef.current += 1;
+    if (e.dataTransfer?.items?.length || e.dataTransfer?.files?.length) {
       setDragActive(true);
-    } else if (e.type === 'dragleave') {
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragActive) {
+      setDragActive(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
       setDragActive(false);
     }
   };
@@ -257,6 +280,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    dragDepthRef.current = 0;
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       handleFiles(e.dataTransfer.files);
@@ -268,21 +292,35 @@ const FileUploader: React.FC<FileUploaderProps> = ({
     if (e.target.files && e.target.files.length > 0) {
       handleFiles(e.target.files);
     }
+    e.target.value = '';
   };
 
   const onButtonClick = () => {
     inputRef.current?.click();
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onButtonClick();
+    }
+  };
+
   return (
     <div
-      onDragEnter={handleDrag}
-      onDragOver={handleDrag}
-      onDragLeave={handleDrag}
+      role="button"
+      tabIndex={0}
+      aria-label="Upload project folder"
+      onKeyDown={handleKeyDown}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={`w-full max-w-2xl p-8 border-2 ${
-        dragActive ? 'border-primary' : 'border-dashed border-border-color'
-      } rounded-2xl text-center transition-all duration-300 bg-surface/50 flex flex-col items-center justify-center space-y-4`}
+        dragActive
+          ? 'border-primary bg-primary/5'
+          : 'border-dashed border-border-color bg-surface/50'
+      } rounded-2xl text-center transition-all duration-300 flex flex-col items-center justify-center space-y-4 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary`}
     >
       <input
         ref={inputRef}
@@ -300,13 +338,34 @@ const FileUploader: React.FC<FileUploaderProps> = ({
       <p className="text-text-secondary">
         Drag &amp; drop your project folder here, or click to select files.
       </p>
-      <p className="text-xs text-border-color max-w-md">
+      <p className="text-xs text-text-secondary/80 max-w-md">
         Heavy folders, lockfiles, binaries, and .env secrets are skipped automatically before reading.
       </p>
+      {errorMessage && (
+        <div
+          role="alert"
+          className="w-full max-w-md px-3.5 py-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-200 text-xs flex items-center justify-between gap-3"
+        >
+          <span className="text-left">{errorMessage}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setErrorMessage(null);
+            }}
+            className="shrink-0 underline hover:no-underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <button
         type="button"
-        onClick={onButtonClick}
-        className="mt-4 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary"
+        onClick={(e) => {
+          e.stopPropagation();
+          onButtonClick();
+        }}
+        className="mt-2 px-6 py-3 bg-primary text-white font-semibold rounded-lg shadow-md hover:bg-primary-hover transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary"
       >
         Select Folder
       </button>
