@@ -17,25 +17,73 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function sanitizeUrl(rawUrl: string, allowDataImage = false): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('#')
+  ) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    if (
+      allowDataImage &&
+      parsed.protocol === 'data:' &&
+      /^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(trimmed)
+    ) {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function formatInline(rawText: string): string {
   let html = escapeHtml(rawText);
 
   // Linked badges: [![alt](img)](link)
   html = html.replace(
-    /\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)/g,
-    '<a href="$3" target="_blank" rel="noopener noreferrer" class="inline-block mr-1.5 mb-1.5 align-middle"><img alt="$1" src="$2" class="h-5 rounded inline-block" /></a>'
+    /\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)/g,
+    (_match, alt, imgSrc, href) => {
+      const safeImg = sanitizeUrl(imgSrc.replace(/&amp;/g, '&'), true);
+      const safeHref = sanitizeUrl(href.replace(/&amp;/g, '&'));
+      const imgTag = safeImg
+        ? `<img alt="${alt}" src="${escapeHtml(safeImg)}" class="h-5 rounded inline-block" />`
+        : `<span>${alt}</span>`;
+      return safeHref
+        ? `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" class="inline-block mr-1.5 mb-1.5 align-middle">${imgTag}</a>`
+        : `<span class="inline-block mr-1.5 mb-1.5 align-middle">${imgTag}</span>`;
+    }
   );
 
   // Standalone images: ![alt](img)
   html = html.replace(
-    /!\[(.*?)\]\((.*?)\)/g,
-    '<img alt="$1" src="$2" class="my-2 rounded-lg max-w-full h-auto inline-block" />'
+    /!\[([^\]]*)\]\(([^)]+)\)/g,
+    (_match, alt, imgSrc) => {
+      const safeImg = sanitizeUrl(imgSrc.replace(/&amp;/g, '&'), true);
+      if (!safeImg) return '';
+      return `<img alt="${alt}" src="${escapeHtml(safeImg)}" class="my-2 rounded-lg max-w-full h-auto inline-block" />`;
+    }
   );
 
   // Links: [text](url)
   html = html.replace(
-    /\[(.*?)\]\((.*?)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-orange-600 dark:text-orange-400 hover:underline underline-offset-2">$1</a>'
+    /\[([^\]]+)\]\(([^)]+)\)/g,
+    (_match, label, href) => {
+      const safeHref = sanitizeUrl(href.replace(/&amp;/g, '&'));
+      if (!safeHref) return label;
+      return `<a href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer" class="text-orange-600 dark:text-orange-400 hover:underline underline-offset-2">${label}</a>`;
+    }
   );
 
   // Inline code
@@ -46,16 +94,19 @@ function formatInline(rawText: string): string {
 
   // Bold and Italic
   html = html.replace(
-    /\*\*(.*?)\*\*/g,
+    /\*\*([^*]+)\*\*/g,
     '<strong class="font-semibold text-text-primary">$1</strong>'
   );
   html = html.replace(
-    /\*(.*?)\*/g,
+    /\*([^*]+)\*/g,
     '<em class="italic text-text-secondary">$1</em>'
   );
 
   return html;
 }
+
+const BADGE_ROW_REGEX =
+  /^(?:(?:\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)|!\[[^\]]*\]\([^)]+\))\s*)+$/;
 
 const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
   const renderMarkdown = (text: string) => {
@@ -93,7 +144,7 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
           i++;
         }
         if (i < lines.length) {
-          i++; // skip closing ```
+          i++;
         }
         out.push(
           `<div style="background: var(--color-code-bg);" class="${indentClass} my-3 rounded-lg border border-border-color overflow-hidden">` +
@@ -109,13 +160,11 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Empty line
       if (!trimmed) {
         i++;
         continue;
       }
 
-      // Horizontal rule
       if (/^---+$/.test(trimmed)) {
         closeLists();
         out.push('<hr class="my-6 border-border-color" />');
@@ -123,7 +172,6 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Headings
       const headingMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
       if (headingMatch) {
         closeLists();
@@ -146,7 +194,6 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Blockquote
       if (trimmed.startsWith('>')) {
         closeLists();
         const quoteLines: string[] = [];
@@ -162,7 +209,6 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Numbered list item
       const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
       if (olMatch) {
         if (inUl) {
@@ -178,7 +224,6 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Unordered bullet item (supports nested indentation)
       const ulMatch = line.match(/^(\s*)[*-]\s+(.*)$/);
       if (ulMatch) {
         const isNested = ulMatch[1].length >= 2;
@@ -203,15 +248,14 @@ const MarkdownPreview: React.FC<{ markdown: string }> = ({ markdown }) => {
         continue;
       }
 
-      // Badge-only paragraph row
-      if (/^(\[!\[.*?\]\(.*?\)\]\(.*?\)\s*)+$/.test(trimmed)) {
+      // Badge-only row (linked or standalone shields)
+      if (BADGE_ROW_REGEX.test(trimmed)) {
         closeLists();
         out.push(`<div class="flex flex-wrap items-center my-3">${formatInline(trimmed)}</div>`);
         i++;
         continue;
       }
 
-      // Regular paragraph
       closeLists();
       const paraLines: string[] = [trimmed];
       i++;
@@ -298,9 +342,13 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
   onRegenerate,
   isRegenerating = false,
 }) => {
-  const [copied, setCopied] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
+  const [lastAction, setLastAction] = useState<'copied' | 'downloaded' | null>(null);
   const [viewMode, setViewMode] = useState<'preview' | 'raw' | 'edit'>('preview');
+  const [baselineContent, setBaselineContent] = useState(content);
+
+  useEffect(() => {
+    setBaselineContent(content);
+  }, [content]);
 
   const handleCopy = async () => {
     try {
@@ -313,7 +361,7 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
       document.execCommand('copy');
       document.body.removeChild(textarea);
     }
-    setCopied(true);
+    setLastAction('copied');
   };
 
   const handleDownload = () => {
@@ -326,25 +374,20 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setDownloaded(true);
+    setLastAction('downloaded');
   };
 
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
+    if (!lastAction) return;
+    const timer = setTimeout(() => setLastAction(null), 2000);
     return () => clearTimeout(timer);
-  }, [copied]);
-
-  useEffect(() => {
-    if (!downloaded) return;
-    const timer = setTimeout(() => setDownloaded(false), 2000);
-    return () => clearTimeout(timer);
-  }, [downloaded]);
+  }, [lastAction]);
 
   const lineCount = content ? content.split('\n').length : 0;
+  const isDirty = content !== baselineContent;
 
   return (
-    <div className="w-full max-w-4xl mx-auto flex flex-col">
+   <div className="w-full max-w-4xl mx-auto flex flex-col">
       <style>{`
         .readme-scroll::-webkit-scrollbar {
           width: 8px;
@@ -389,24 +432,33 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {(copied || downloaded) && (
+          {viewMode === 'edit' && isDirty && onChange && (
+            <button
+              type="button"
+              onClick={() => onChange(baselineContent)}
+              className="px-2.5 py-1.5 rounded-lg border border-border-color/70 text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-secondary transition-colors"
+            >
+              Revert
+            </button>
+          )}
+          {lastAction && (
             <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 px-2">
-              {copied ? 'Copied to clipboard!' : 'Downloaded README.md!'}
+              {lastAction === 'copied' ? 'Copied!' : 'Saved!'}
             </span>
           )}
           <button
             type="button"
             onClick={handleCopy}
-            title={copied ? 'Copied!' : 'Copy Markdown'}
+            title={lastAction === 'copied' ? 'Copied!' : 'Copy Markdown'}
             className="px-3 py-1.5 rounded-lg bg-background/70 hover:bg-secondary border border-border-color/70 text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1.5 text-xs font-medium"
             aria-label="Copy Markdown"
           >
-            {copied ? (
+            {lastAction === 'copied' ? (
               <CheckIcon className="h-4 w-4 text-emerald-500 dark:text-green-400" />
             ) : (
               <CopyIcon className="h-4 w-4" />
             )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span>{lastAction === 'copied' ? 'Copied' : 'Copy'}</span>
           </button>
           <button
             type="button"
@@ -416,14 +468,14 @@ const ReadmeDisplay: React.FC<ReadmeDisplayProps> = ({
             aria-label="Download .md file"
           >
             <DownloadIcon className="h-4 w-4" />
-            <span>{downloaded ? 'Saved' : 'Download'}</span>
+            <span>{lastAction === 'downloaded' ? 'Saved' : 'Download'}</span>
           </button>
         </div>
       </div>
 
       <div
         style={{ background: 'var(--color-code-bg)' }}
-        className="readme-scroll p-6 sm:p-8 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl"
+        className="readme-scroll p-6 sm:p-8 pb-10 rounded-b-xl border border-border-color h-[62vh] overflow-auto shadow-xl"
       >
         {viewMode === 'preview' && <MarkdownPreview markdown={content} />}
         {viewMode === 'raw' && <LineNumberedView content={content} />}
