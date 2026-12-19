@@ -42,6 +42,15 @@ const ENTRYPOINT_BASENAMES = new Set([
   "lib",
 ]);
 
+interface RepoSignals {
+  hasLicenseFile: boolean;
+  detectedLicenseHint: string | null;
+  hasContributingDoc: boolean;
+  hasCodeowners: boolean;
+  hasIssueOrPrTemplates: boolean;
+  manifestAuthorsCount: number;
+}
+
 function getPriorityScore(file: ProjectFile): number {
   if (PRIORITY_FILENAMES.has(file.name)) return 0;
   const dotIdx = file.name.lastIndexOf(".");
@@ -51,13 +60,129 @@ function getPriorityScore(file: ProjectFile): number {
   return depth <= 2 ? 2 : 3;
 }
 
+function detectRepoSignals(files: ProjectFile[]): RepoSignals {
+  let hasLicenseFile = false;
+  let detectedLicenseHint: string | null = null;
+  let hasContributingDoc = false;
+  let hasCodeowners = false;
+  let hasIssueOrPrTemplates = false;
+  let manifestAuthorsCount = 0;
+
+  for (const file of files) {
+    const lowerPath = file.path.toLowerCase();
+    const lowerName = file.name.toLowerCase();
+
+    if (/^license(\..+)?$/.test(lowerName)) {
+      hasLicenseFile = true;
+      if (/mit/i.test(file.content)) detectedLicenseHint = "MIT";
+      else if (/apache-2\.0|apache license/i.test(file.content)) detectedLicenseHint = "Apache-2.0";
+      else if (/gnu general public license|gpl/i.test(file.content)) detectedLicenseHint = "GPL";
+      else if (/bsd/i.test(file.content)) detectedLicenseHint = "BSD";
+    }
+
+    if (lowerName.startsWith("contributing")) {
+      hasContributingDoc = true;
+    }
+
+    if (lowerName === "codeowners") {
+      hasCodeowners = true;
+    }
+
+    if (
+      lowerPath.includes(".github/issue_template") ||
+      lowerName === "pull_request_template.md"
+    ) {
+      hasIssueOrPrTemplates = true;
+    }
+
+    if (lowerName === "package.json") {
+      try {
+        const pkg = JSON.parse(file.content) as {
+          license?: unknown;
+          author?: unknown;
+          contributors?: unknown[];
+        };
+
+        if (!detectedLicenseHint && typeof pkg.license === "string" && pkg.license.trim()) {
+          detectedLicenseHint = pkg.license.trim();
+        }
+
+        const authors = new Set<string>();
+        if (typeof pkg.author === "string" && pkg.author.trim()) {
+          authors.add(pkg.author.trim());
+        } else if (
+          pkg.author &&
+          typeof pkg.author === "object" &&
+          "name" in pkg.author &&
+          typeof (pkg.author as { name?: unknown }).name === "string"
+        ) {
+          authors.add((pkg.author as { name: string }).name.trim());
+        }
+
+        if (Array.isArray(pkg.contributors)) {
+          for (const contributor of pkg.contributors) {
+            if (typeof contributor === "string" && contributor.trim()) {
+              authors.add(contributor.trim());
+            } else if (
+              contributor &&
+              typeof contributor === "object" &&
+              "name" in contributor &&
+              typeof (contributor as { name?: unknown }).name === "string"
+            ) {
+              authors.add((contributor as { name: string }).name.trim());
+            }
+          }
+        }
+
+        manifestAuthorsCount = Math.max(manifestAuthorsCount, authors.size);
+      } catch {
+        // Ignore malformed package.json
+      }
+    }
+  }
+
+  return {
+    hasLicenseFile,
+    detectedLicenseHint,
+    hasContributingDoc,
+    hasCodeowners,
+    hasIssueOrPrTemplates,
+    manifestAuthorsCount,
+  };
+}
+
+function formatSignalsSummary(signals: RepoSignals): string {
+  const hasTeamSignals =
+    signals.hasContributingDoc ||
+    signals.hasCodeowners ||
+    signals.hasIssueOrPrTemplates ||
+    signals.manifestAuthorsCount > 1;
+
+  const licenseGuidance =
+    signals.hasLicenseFile || signals.detectedLicenseHint
+      ? `Detected license (${signals.detectedLicenseHint || "see LICENSE file"}, file present: ${signals.hasLicenseFile}). Reference it accurately without inventing extra terms.`
+      : "No LICENSE file or manifest license detected. State plainly that no license file was detected (do NOT invent MIT).";
+
+  const contributingGuidance = hasTeamSignals
+    ? `Collaboration signals detected (CONTRIBUTING=${signals.hasContributingDoc}, CODEOWNERS=${signals.hasCodeowners}, templates=${signals.hasIssueOrPrTemplates}, manifestAuthors=${signals.manifestAuthorsCount}). Include standard fork/branch/PR guidance and reference any found docs.`
+    : "No multi-contributor or governance files detected in the snapshot. Keep Contributing brief and non-committal; do NOT assume team size or claim solo-only unless explicitly stated.";
+
+  return [
+    `- License: ${licenseGuidance}`,
+    `- Contributing: ${contributingGuidance}`,
+  ].join("\n");
+}
+
 function formatProjectFiles(
   files: ProjectFile[],
   mode: ReadmeMode
 ): {
   summary: string;
   existingReadme: string | null;
+  signals: RepoSignals;
 } {
+  const signals = detectRepoSignals(files);
+
   const existingReadmeFile =
     files.find((f) => f.name.toLowerCase() === "readme.md") || null;
 
@@ -109,6 +234,7 @@ function formatProjectFiles(
   return {
     summary: combinedContent,
     existingReadme: trimmedExistingReadme,
+    signals,
   };
 }
 
@@ -128,7 +254,8 @@ const generateReadmePrompt = (
   filesSummary: string,
   mode: ReadmeMode,
   tone: ReadmeTone,
-  existingReadme: string | null
+  existingReadme: string | null,
+  signals: RepoSignals
 ): string => {
   const modeSection =
     mode === "merge" && existingReadme
@@ -152,9 +279,12 @@ const generateReadmePrompt = (
     **Tone & Style:**
     ${getToneInstruction(tone)}
 
+    **Repository Metadata Signals:**
+    ${formatSignalsSummary(signals)}
+
     **Instructions:**
 1. **Analyze the Code:** Infer the project's purpose, main language, framework, build tool, and key dependencies strictly from the file structure and contents (treat package manifests, scripts, and config files as ground truth—never guess Create React App if Vite or another bundler is configured).
-2. **Avoid Invented Facts:** Do NOT assume a specific license (such as MIT) unless a LICENSE file, manifest, or existing README explicitly states one; if none is found, state that no license file was detected. Do NOT guess live/deployed URLs unless present in the project files or existing README.
+2. **Avoid Invented Facts:** Follow the Repository Metadata Signals above. Do NOT assume a specific license (such as MIT) unless detected, and do NOT guess live/deployed URLs or team size unless present in the files or existing README.
 3. **Use Markdown:** Output ONLY valid Markdown. Do not wrap the entire output in \`\`\`markdown fences or JSON. Avoid excessive blank lines.
 4. **Include Relevant Badges:** Add shields.io badges only for technologies or facts clearly supported by the project files.
 5. **Structure and Embellish:** Include relevant sections with clear headings and helpful emojis, and omit sections that do not apply:
@@ -162,7 +292,7 @@ const generateReadmePrompt = (
   - Description
   - ✨ Features
   - 📚 Tech Stack
-  - 📁 Project Structure
+  - 📁 Project Structure (add brief inline comments for key source files when helpful)
   - 🚀 Installation
   - ▶️ Usage
   - 🤝 Contributing
@@ -305,8 +435,8 @@ export const generateReadme = async (
     throw new Error("No files provided.");
   }
 
-  const { summary, existingReadme } = formatProjectFiles(files, mode);
-  const prompt = generateReadmePrompt(summary, mode, tone, existingReadme);
+  const { summary, existingReadme, signals } = formatProjectFiles(files, mode);
+  const prompt = generateReadmePrompt(summary, mode, tone, existingReadme, signals);
   const sleep = (ms: number) =>
     new Promise<void>((resolve, reject) => {
       if (signal?.aborted) {
