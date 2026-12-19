@@ -40,6 +40,7 @@ const App: React.FC = () => {
   const [readmeTone, setReadmeTone] = useState<ReadmeTone>('detailed');
   const [showSkippedDetails, setShowSkippedDetails] = useState<boolean>(false);
   const [readmeContent, setReadmeContent] = useState<string>('');
+  const [generationKey, setGenerationKey] = useState<number>(0);
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -115,6 +116,7 @@ const App: React.FC = () => {
       );
       if (requestId !== requestIdRef.current) return;
       setReadmeContent(content);
+      setGenerationKey((prev) => prev + 1);
       setAppState(AppState.SUCCESS);
     } catch (err: any) {
       if (requestId !== requestIdRef.current) return;
@@ -151,6 +153,7 @@ const App: React.FC = () => {
       );
       if (requestId !== requestIdRef.current) return;
       setReadmeContent(content);
+      setGenerationKey((prev) => prev + 1);
     } catch (err: any) {
       if (requestId !== requestIdRef.current) return;
       if (controller.signal.aborted) {
@@ -347,6 +350,7 @@ const App: React.FC = () => {
         return (
           <ReadmeDisplay
             content={readmeContent}
+            generationKey={generationKey}
             onChange={setReadmeContent}
             onReset={handleReset}
             onRegenerate={handleRegenerate}
